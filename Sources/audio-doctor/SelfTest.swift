@@ -1,0 +1,256 @@
+import Foundation
+
+/// `audio-doctor --self-test`: checks the routing rules against invented
+/// devices. Stands in for XCTest, which needs full Xcode.
+enum SelfTest {
+    nonisolated(unsafe) private static var failures = 0
+    nonisolated(unsafe) private static var passes = 0
+
+    private static func check(_ ok: Bool, _ what: String) {
+        if ok { passes += 1 } else { failures += 1; print("FAIL: \(what)") }
+    }
+
+    // A small cast of devices modelled on the real desk setup.
+    static let boseOut = dev(1, "68-F2-1F-0F-66-0E:output", "Big Bose", .output, .bluetooth, ch: 2, rate: 48_000)
+    static let boseOutCall = dev(1, "68-F2-1F-0F-66-0E:output", "Big Bose", .output, .bluetooth, ch: 1, rate: 16_000)
+    static let boseMic = dev(2, "68-F2-1F-0F-66-0E:input", "Big Bose", .input, .bluetooth, ch: 1, rate: 16_000)
+    static let onePlus = dev(3, "40-72-18-CA-FE-FB:output", "OnePlus Buds Pro 3", .output, .bluetooth, ch: 2, rate: 48_000)
+    static let jblGo = dev(4, "18-90-67-08-30-7F:output", "JBL Go 3", .output, .bluetooth, ch: 2, rate: 44_100)
+    static let mbpOut = dev(5, "BuiltInSpeakerDevice", "MacBook Pro Speakers", .output, .builtIn, ch: 2, rate: 48_000)
+    static let mbpMic = dev(6, "BuiltInMicrophoneDevice", "MacBook Pro Microphone", .input, .builtIn, ch: 1, rate: 48_000)
+    static let lg = dev(7, "1E6DA277-0000", "LG ULTRAWIDE", .output, .hdmi, ch: 2, rate: 48_000)
+    static let brio = dev(8, "AppleUSBAudioEngine:Brio 100:3", "Brio 100", .input, .usb, ch: 1, rate: 48_000)
+
+    static func dev(_ id: UInt32, _ uid: String, _ name: String, _ d: Direction, _ t: Transport,
+                    ch: Int, rate: Double, running: Bool = false, canDefault: Bool = true) -> DeviceInfo {
+        DeviceInfo(objectID: id, uid: uid, name: name, direction: d, transport: t,
+                   channels: ch, sampleRate: rate, isRunning: running, canBeDefault: canDefault)
+    }
+
+    /// Defaults, but with the headset mic listed first, to prove the stereo rule demotes it.
+    static func micFirstOn() -> DoctorSettings {
+        var m = DoctorSettings.defaults
+        m.inputOrder = [DeviceRef(name: "Big Bose"), DeviceRef(name: "MacBook Pro Microphone")]
+        return m
+    }
+
+    static func run() -> Bool {
+        let s = DoctorSettings.defaults
+        let now = Date()
+        let longAgo: [String: Date] = [:]
+
+        func decide(_ d: Direction, _ devices: [DeviceInfo], current: DeviceInfo?, settings: DoctorSettings = s,
+                    override: DeviceRef? = nil, seen: [String: Date] = longAgo) -> HealDecision {
+            let activeOut = devices.first { $0.direction == .output && $0.objectID == current?.objectID }
+                ?? Healer.candidates(.output, devices: devices, settings: settings, activeOutput: nil).first
+            return Healer.decide(d, devices: devices, current: current, settings: settings, override: override,
+                                 activeOutput: d == .input ? activeOut : nil, firstSeen: seen, now: now)
+        }
+
+        // Preference order
+        check(decide(.output, [mbpOut, boseOut, lg], current: mbpOut) == .switchTo(boseOut, "top of your output list"),
+              "Bose beats MacBook speakers")
+        check(decide(.output, [mbpOut, jblGo, lg], current: mbpOut) == .switchTo(jblGo, "top of your output list"),
+              "without Bose or OnePlus, JBL Go wins")
+        check(decide(.output, [boseOut, onePlus, mbpOut], current: boseOut) == .keep("already on Big Bose"),
+              "OnePlus connecting does not steal from Bose")
+        check(decide(.output, [boseOut, onePlus, mbpOut], current: onePlus) == .switchTo(boseOut, "top of your output list"),
+              "macOS auto-switch to OnePlus is undone")
+
+        // Hidden and unlisted devices
+        check(decide(.output, [lg], current: lg) == .keep("nothing on your list is connected"),
+              "only a hidden device: leave it, don't churn")
+        var hideBose = s
+        hideBose.hidden.append(DeviceRef(name: "Big Bose"))
+        check(decide(.output, [boseOut, mbpOut], current: mbpOut, settings: hideBose) == .keep("already on MacBook Pro Speakers"),
+              "a hidden device is never chosen even when listed")
+        check(Healer.candidates(.input, devices: [brio, mbpMic], settings: s, activeOutput: nil) == [mbpMic],
+              "hidden webcam mic is not a candidate")
+
+        // Settling: a device that just appeared waits before being chosen
+        let fresh = [boseOut.id: now.addingTimeInterval(-0.5)]
+        if case .wait(let until) = decide(.output, [boseOut, mbpOut], current: mbpOut, seen: fresh) {
+            check(abs(until.timeIntervalSince(now) - 1.0) < 0.001, "settle wait ends 1.5 s after first seen")
+        } else {
+            check(false, "freshly connected Bose waits to settle")
+        }
+        let settled = [boseOut.id: now.addingTimeInterval(-2)]
+        check(decide(.output, [boseOut, mbpOut], current: mbpOut, seen: settled) == .switchTo(boseOut, "top of your output list"),
+              "settled Bose is chosen")
+
+        // Call-mode avoidance on input
+        var micFirst = s
+        micFirst.inputOrder = [DeviceRef(name: "Big Bose"), DeviceRef(name: "MacBook Pro Microphone")]
+        check(Healer.candidates(.input, devices: [boseMic, mbpMic], settings: micFirst, activeOutput: boseOut) == [mbpMic, boseMic],
+              "Bose mic drops behind MacBook mic while Bose plays")
+        check(Healer.candidates(.input, devices: [boseMic], settings: micFirst, activeOutput: boseOut) == [boseMic],
+              "Bose mic is still used when it is the only mic")
+        check(Healer.candidates(.input, devices: [boseMic, mbpMic], settings: micFirst, activeOutput: mbpOut) == [boseMic, mbpMic],
+              "no reordering when output is not Bluetooth")
+        micFirst.avoidCallMode = false
+        check(Healer.candidates(.input, devices: [boseMic, mbpMic], settings: micFirst, activeOutput: boseOut) == [boseMic, mbpMic],
+              "avoidance off: list order is respected")
+
+        // Manual overrides
+        let jblPin = DeviceRef(name: "JBL Go 3")
+        check(decide(.output, [boseOut, jblGo], current: boseOut, override: jblPin) == .switchTo(jblGo, "manual pick"),
+              "an override beats the list")
+        check(decide(.output, [boseOut, mbpOut], current: mbpOut, override: jblPin) == .switchTo(boseOut, "top of your output list"),
+              "an override for a missing device falls back to the list")
+
+        // Who changed it
+        check(Healer.classify(newDefaultID: 1, newDeviceFirstSeen: .distantPast, previousDefaultStillPresent: true,
+                              lastSetByUs: (1, now.addingTimeInterval(-1)), now: now) == .ours,
+              "our own change is recognised")
+        check(Healer.classify(newDefaultID: 3, newDeviceFirstSeen: now.addingTimeInterval(-0.5), previousDefaultStillPresent: true,
+                              lastSetByUs: (1, now.addingTimeInterval(-1)), now: now) == .automatic,
+              "a jump to a device that just connected is macOS")
+        check(Healer.classify(newDefaultID: 3, newDeviceFirstSeen: now.addingTimeInterval(-8), previousDefaultStillPresent: true,
+                              lastSetByUs: nil, now: now) == .automatic,
+              "a late jump to a just-connected OnePlus is still macOS, not a pick")
+        check(Healer.classify(newDefaultID: 5, newDeviceFirstSeen: .distantPast, previousDefaultStillPresent: false,
+                              lastSetByUs: nil, now: now) == .automatic,
+              "falling back because the old device left is macOS")
+        check(Healer.classify(newDefaultID: 4, newDeviceFirstSeen: .distantPast, previousDefaultStillPresent: true,
+                              lastSetByUs: nil, now: now) == .manual,
+              "picking a device that was already there is a person, even right after another device connects")
+
+        // Stepping down and up
+        let ranked = [boseOut, jblGo, mbpOut]
+        check(Healer.step(down: true, ranked: ranked, current: boseOut) == .override(jblGo), "step down from Bose to JBL")
+        check(Healer.step(down: true, ranked: ranked, current: mbpOut) == .none, "nothing below the bottom")
+        check(Healer.step(down: false, ranked: ranked, current: jblGo) == .auto, "stepping up to the top returns to auto")
+        check(Healer.step(down: false, ranked: ranked, current: mbpOut) == .override(jblGo), "step up from MacBook to JBL")
+        check(Healer.step(down: false, ranked: ranked, current: boseOut) == .none, "nothing above the top")
+
+        // Anti-thrash governor
+        var g = Governor()
+        for i in 0..<3 { check(!g.record(.output, now: now.addingTimeInterval(Double(i))), "correction \(i + 1) does not pause") }
+        check(g.record(.output, now: now.addingTimeInterval(3)), "the 4th correction in 20 s pauses")
+        check(g.isPaused(.output, now: now.addingTimeInterval(10)), "paused shortly after tripping")
+        check(!g.isPaused(.output, now: now.addingTimeInterval(70)), "pause expires")
+        check(!g.isPaused(.input, now: now.addingTimeInterval(10)), "pausing output leaves input alone")
+        var g2 = Governor()
+        for i in 0..<6 { check(!g2.record(.output, now: now.addingTimeInterval(Double(i) * 25)), "spread-out corrections never pause (\(i))") }
+
+        // Device facts
+        check(boseOut.bluetoothAddress == "68:F2:1F:0F:66:0E", "Bluetooth address parsed from UID")
+        check(mbpOut.bluetoothAddress == nil, "built-in device has no Bluetooth address")
+        check(boseOutCall.isInCallMode && !boseOut.isInCallMode, "16 kHz Bluetooth output is call mode, 48 kHz is not")
+        check(!dev(9, "x", "USB", .output, .usb, ch: 1, rate: 16_000).isInCallMode, "16 kHz USB is not call mode")
+        check(boseMic.isSameHardware(as: boseOut) && !mbpMic.isSameHardware(as: boseOut), "headset sides pair up")
+
+        // Diagnosis
+        let slack = ClientInfo(pid: 10, bundleID: "com.tinyspeck.slackmacgap", name: "Slack",
+                               outputDeviceIDs: [1], inputDeviceIDs: [2], isPlaying: true, isRecording: true)
+        var callSnap = AudioSnapshot(devices: [boseOutCall, boseMic, mbpOut, mbpMic],
+                                     defaultOutputID: 1, defaultInputID: 2, clients: [slack])
+        var f = Diagnosis.findings(callSnap, settings: s, state: DoctorState())
+        check(f.first?.id == "callmode" && f.first?.actions.first == .moveMicOff(boseMic) && f.first?.detail.contains("Slack") == true,
+              "call mode names Slack and offers another mic")
+        callSnap.clients = []
+        f = Diagnosis.findings(callSnap, settings: s, state: DoctorState())
+        check(f.first?.actions.first == .restoreStereo(boseOutCall), "stuck call mode with no recorder offers reconnect")
+
+        // A recorder Audio Doctor can't see must never be treated as "nobody recording".
+        let boseMicLive = dev(2, "68-F2-1F-0F-66-0E:input", "Big Bose", .input, .bluetooth, ch: 1, rate: 16_000, running: true)
+        var hidden = AudioSnapshot(devices: [boseOutCall, boseMicLive, mbpOut, mbpMic], defaultOutputID: 1, defaultInputID: 6)
+        f = Diagnosis.findings(hidden, settings: s, state: DoctorState())
+        check(!f.contains { $0.actions.contains(.restoreStereo(boseOutCall)) },
+              "headset mic running with no visible app: no reconnect offered")
+        check(hidden.anyoneRecording, "a running mic with no visible client counts as recording")
+        let zoom = dev(9, "ZoomAudioDevice", "ZoomAudioDevice", .input, .virtual, ch: 1, rate: 48_000, running: true)
+        hidden.devices = [boseOutCall, boseMic, mbpOut, mbpMic, zoom]
+        f = Diagnosis.findings(hidden, settings: s, state: DoctorState())
+        check(!f.contains { $0.actions.contains(.restoreStereo(boseOutCall)) }, "virtual input running: no reconnect offered")
+        hidden.devices = [boseOutCall, boseMic, mbpOut, mbpMic]
+        hidden.clientsAvailable = false
+        f = Diagnosis.findings(hidden, settings: s, state: DoctorState())
+        check(!f.contains { $0.actions.contains(.restoreStereo(boseOutCall)) } && f.contains { $0.id == "noclients" },
+              "app list unavailable: no reconnect, and it says so")
+
+        // "Healthy" must mean healthy.
+        let noOut = AudioSnapshot(devices: [mbpMic], defaultOutputID: 0, defaultInputID: 6)
+        f = Diagnosis.findings(noOut, settings: s, state: DoctorState())
+        check(f.first?.id == "noout" && !f.contains { $0.id == "ok" }, "no output device is bad, never healthy")
+        var restoringState = DoctorState()
+        restoringState.restoring = [boseOutCall.id]
+        callSnap.clients = []
+        f = Diagnosis.findings(callSnap, settings: s, state: restoringState)
+        check(f.contains { $0.title.hasPrefix("Reconnecting") && $0.actions.isEmpty }, "while reconnecting, say so and offer nothing")
+        let okSnap = AudioSnapshot(devices: [boseOut, boseMic, mbpMic], defaultOutputID: 1, defaultInputID: 6)
+        f = Diagnosis.findings(okSnap, settings: s, state: DoctorState())
+        check(f.map(\.id) == ["ok"], "stereo Bose with MacBook mic is healthy")
+        let riskySnap = AudioSnapshot(devices: [boseOut, boseMic, mbpMic], defaultOutputID: 1, defaultInputID: 2)
+        f = Diagnosis.findings(riskySnap, settings: s, state: DoctorState())
+        check(f.first?.id == "btmic", "Bose mic selected while Bose plays is flagged before it bites")
+
+        // Call mode is an output-only fact; a Bluetooth mic's 16 kHz is normal
+        check(!boseMic.isInCallMode, "a Bluetooth mic alone is not 'call mode'")
+        check(dev(1, "x", "BT", .output, .bluetooth, ch: 1, rate: 48_000).isInCallMode, "a mono Bluetooth output is call mode")
+        check(dev(1, "x", "BT", .output, .bluetooth, ch: 2, rate: 0).formatLabel == "format unknown", "unknown rate says so")
+
+        // Candidates skip devices macOS won't accept
+        let stubborn = dev(4, "18-90-67-08-30-7F:output", "JBL Go 3", .output, .bluetooth, ch: 2, rate: 44_100, canDefault: false)
+        check(Healer.candidates(.output, devices: [stubborn, mbpOut], settings: s, activeOutput: nil) == [mbpOut],
+              "a device that can't be default is skipped")
+        check(Healer.candidates(.output, devices: [boseOut, mbpOut], settings: s, activeOutput: nil, blocked: [boseOut.id]) == [mbpOut],
+              "a device macOS just refused is skipped for now")
+
+        // Explanations answer "why this device?"
+        func explain(_ d: Direction, _ devices: [DeviceInfo], _ cur: DeviceInfo?, settings: DoctorSettings = s,
+                     override: DeviceRef? = nil, healing: Bool = true, active: DeviceInfo? = nil) -> String {
+            Healer.explain(d, devices: devices, current: cur, settings: settings, override: override,
+                           activeOutput: active, healing: healing, paused: false, blocked: [])
+        }
+        check(explain(.output, [mbpOut], mbpOut).contains("Big Bose isn't connected"), "explains the missing favourite")
+        check(explain(.output, [boseOut, mbpOut], mbpOut, settings: hideBose).contains("hidden"), "explains a hidden favourite")
+        check(explain(.input, [boseMic, mbpMic], mbpMic, settings: micFirstOn(), active: boseOut).contains("stereo"),
+              "explains a skipped headset mic")
+        check(explain(.output, [boseOut], boseOut, healing: false).contains("off"), "explains auto-heal off")
+        check(explain(.output, [jblGo, boseOut], jblGo, override: jblPin).contains("Pinned"), "explains a pin")
+        check(explain(.output, [boseOut], boseOut) == "Automatic: top of your list.", "plain case reads plainly")
+
+        // Matching: twins apart, USB replugs together
+        let twinA = DeviceRef(name: "JBL Go 3", uid: "18-90-67-08-30-7F:output")
+        let twinB = dev(10, "AA-BB-CC-DD-EE-FF:output", "JBL Go 3", .output, .bluetooth, ch: 2, rate: 44_100)
+        check(!twinA.matches(twinB), "a same-model headset with another address is a different device")
+        let brioRef = DeviceRef(name: "Brio 100", uid: "AppleUSBAudioEngine:Brio 100:3")
+        check(brioRef.matches(dev(8, "AppleUSBAudioEngine:Brio 100:5", "Brio 100", .input, .usb, ch: 1, rate: 48_000)),
+              "a USB device on another port still matches by name")
+
+        // Learning UIDs and following renames
+        var learner = s
+        _ = learner.learn(from: [boseOut, mbpOut])
+        check(learner.outputOrder[0].uid == boseOut.uid, "a name-only entry learns its device's UID")
+        let renamed = dev(1, "68-F2-1F-0F-66-0E:output", "Bose QC Ultra", .output, .bluetooth, ch: 2, rate: 48_000)
+        _ = learner.learn(from: [renamed])
+        check(learner.outputOrder[0].name == "Bose QC Ultra", "a renamed device keeps its place via its UID")
+
+        // Governor backs off harder each time
+        var g3 = Governor()
+        for i in 0..<4 { _ = g3.record(.output, now: now.addingTimeInterval(Double(i))) }
+        check(abs(g3.remaining(.output, now: now.addingTimeInterval(3)) - 60) < 0.01, "first pause is 60 s")
+        g3.resume(.output)
+        for i in 0..<4 { _ = g3.record(.output, now: now.addingTimeInterval(100 + Double(i))) }
+        check(abs(g3.remaining(.output, now: now.addingTimeInterval(103)) - 120) < 0.01, "a repeat fight within 10 min pauses 120 s")
+
+        // The hover card's one-line history
+        let story = RouteStory.lastMinutes([HistorySample(at: now.addingTimeInterval(-30), output: boseOut, input: mbpMic,
+                                                          playing: [], recording: [])], minutes: 5, now: now)
+        check(story.contains("steady on Big Bose") && story.hasPrefix("Since Audio Doctor started"), "steady history reads plainly")
+
+        // Settings survive a save/load round trip
+        let suite = UserDefaults(suiteName: "audio-doctor-selftest")!
+        suite.removePersistentDomain(forName: "audio-doctor-selftest")
+        var custom = s
+        custom.enabled = false
+        custom.outputOrder.swapAt(0, 1)
+        SettingsStore.save(custom, suite)
+        check(SettingsStore.load(suite) == custom, "settings round-trip")
+        suite.removePersistentDomain(forName: "audio-doctor-selftest")
+
+        print(failures == 0 ? "self-test: \(passes) passed" : "self-test: \(failures) FAILED, \(passes) passed")
+        return failures == 0
+    }
+}

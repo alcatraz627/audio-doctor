@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>dev.audio-doctor.menubar</string>
+    <key>CFBundleName</key>
+    <string>Audio Doctor</string>
+    <key>CFBundleDisplayName</key>
+    <string>Audio Doctor</string>
+    <key>CFBundleExecutable</key>
+    <string>audio-doctor</string>
+    <key>CFBundleVersion</key>
+    <string>0.1.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.2</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Audio Doctor listens to your mic only while you run a mic test, to show its level and play back an echo.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Audio Doctor reconnects your Bluetooth headset to pull it out of low-quality call mode.</string>
+</dict>
+</plist>

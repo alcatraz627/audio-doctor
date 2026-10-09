@@ -1,0 +1,156 @@
+import SwiftUI
+
+/// The glanceable card shown while hovering the menu-bar icon: health, the
+/// live sound flow, the two devices in use, who is using audio, and what
+/// happened over the last few minutes.
+struct HoverCard: View {
+    @ObservedObject var model: DoctorModel
+
+    var body: some View {
+        let out = model.snapshot.current(.output)
+        let input = model.snapshot.current(.input)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                HealthLine(findings: model.findings)
+                Spacer()
+                modeLabel
+            }
+            if let top = model.findings.first(where: { $0.severity >= .warn }) {
+                Text(top.title).font(.system(size: 11, weight: .medium)).foregroundStyle(top.severity.color).lineLimit(2)
+            }
+
+            RouteGraph(snapshot: model.snapshot, settings: model.settings, compact: true)
+                .padding(.vertical, Theme.xs)
+
+            HStack(alignment: .top, spacing: 8) {
+                StatTile(title: "Output", value: out?.name ?? "None",
+                         detail: out.map { "\($0.formatLabel) · \($0.transport.label)" } ?? "Nothing selected",
+                         gauge: model.outputVolumeSettable ? model.outputVolume : nil, muted: model.outputMuted,
+                         alert: out?.isInCallMode == true || out == nil)
+                StatTile(title: "Mic", value: input?.name ?? "None",
+                         detail: input.map { "\($0.formatLabel) · \($0.transport.label)" } ?? "Nothing selected",
+                         gauge: nil, muted: false, alert: input == nil)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                usageLine("Playing", model.snapshot.clients.filter { $0.isPlaying && $0.isNotable }.map(\.name))
+                usageLine("Recording", model.snapshot.clients.filter { $0.isRecording && $0.isNotable }.map(\.name))
+                if !model.snapshot.clientsAvailable {
+                    Text("macOS isn't reporting which apps use audio").font(.system(size: 10)).foregroundStyle(.orange)
+                }
+            }
+
+            Divider().opacity(0.5)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(RouteStory.lastMinutes(model.history, minutes: 5))
+                    .font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(lastHealText).font(.system(size: 10.5)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(width: 320)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke))
+    }
+
+    @ViewBuilder private var modeLabel: some View {
+        let paused = model.findings.contains { $0.id.hasPrefix("paused-") }
+        let pinned = Direction.allCases.filter { model.overrides[$0] != nil }
+        if model.observeOnly {
+            tag("Observe only", .orange)
+        } else if !model.settings.enabled {
+            tag("Auto-heal off", .orange)
+        } else if paused {
+            tag("Paused", .orange)
+        } else if !pinned.isEmpty {
+            Label("Pinned \(pinned.map(\.rawValue).joined(separator: " + "))", systemImage: "pin.fill")
+                .font(.system(size: 10)).foregroundStyle(.orange)
+        } else {
+            tag("Automatic", .secondary)
+        }
+    }
+
+    private func tag(_ s: String, _ c: Color) -> some View {
+        Text(s).font(.system(size: 10, weight: .medium)).foregroundStyle(c)
+    }
+
+    private func usageLine(_ label: String, _ names: [String]) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(label.uppercased()).font(.system(size: 8.5, weight: .semibold)).foregroundStyle(.tertiary)
+                .frame(width: 62, alignment: .leading)
+            Text(names.isEmpty ? "nothing" : names.joined(separator: ", "))
+                .font(.system(size: 11)).foregroundStyle(names.isEmpty ? .tertiary : .primary).lineLimit(1)
+        }
+    }
+
+    private var lastHealText: String {
+        guard let h = model.lastHeal else { return "No automatic fixes since Audio Doctor started." }
+        let ago = Int(Date().timeIntervalSince(h.at))
+        let when = ago < 60 ? "\(ago) s ago" : ago < 3600 ? "\(ago / 60) min ago" : "\(ago / 3600) h ago"
+        return "Last fix \(when): \(h.text)"
+    }
+}
+
+/// One device's headline numbers, with an optional volume gauge.
+struct StatTile: View {
+    let title: String
+    let value: String
+    let detail: String
+    let gauge: Float?
+    let muted: Bool
+    let alert: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title.uppercased()).font(.system(size: 8.5, weight: .semibold)).foregroundStyle(.tertiary)
+            Text(value).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(detail).font(.system(size: 9.5)).foregroundStyle(alert ? Color.red : Color.secondary).lineLimit(1)
+            if let gauge {
+                HStack(spacing: 4) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.secondary.opacity(0.15))
+                            Capsule().fill(muted ? Color.secondary.opacity(0.4) : Color.accentColor)
+                                .frame(width: geo.size.width * CGFloat(gauge))
+                        }
+                    }
+                    .frame(height: 3)
+                    Text(muted ? "muted" : "\(Int(gauge * 100))%").font(.system(size: 8.5).monospacedDigit())
+                        .foregroundStyle(muted ? Color.orange : Color.secondary)
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(Theme.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous)
+            .strokeBorder(alert ? Color.red.opacity(0.6) : Theme.stroke))
+    }
+}
+
+/// Turns recent history into one readable sentence.
+enum RouteStory {
+    static func lastMinutes(_ history: [HistorySample], minutes: Double, now: Date = Date()) -> String {
+        let start = now.addingTimeInterval(-minutes * 60)
+        guard let first = history.first else { return "No history yet." }
+        // Spans of output state, merged when consecutive spans read the same.
+        var spans: [(label: String, seconds: TimeInterval)] = []
+        for (i, s) in history.enumerated() {
+            let end = i + 1 < history.count ? history[i + 1].at : now
+            guard end > start else { continue }
+            let secs = end.timeIntervalSince(max(s.at, start))
+            let label = s.gap ? "asleep" : s.output.map { $0.isInCallMode ? "\($0.name) in call mode" : $0.name } ?? "no output"
+            if let last = spans.last, last.label == label {
+                spans[spans.count - 1].seconds += secs
+            } else {
+                spans.append((label, secs))
+            }
+        }
+        let since = first.at > start ? "Since Audio Doctor started" : "Last \(Int(minutes)) min"
+        if spans.count <= 1 { return "\(since): steady on \(spans.first?.label ?? "nothing")." }
+        let parts = spans.suffix(4).map { "\($0.label) \(Diagnosis.duration($0.seconds))" }
+        return "\(since): " + parts.joined(separator: " → ")
+    }
+}

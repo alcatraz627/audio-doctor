@@ -1,0 +1,62 @@
+import AppKit
+import SwiftUI
+
+/// The app's visual vocabulary in one place: spacing, corner radii, surfaces,
+/// type and the brand gradient. Every view takes its measurements from here,
+/// so spacing stays consistent and dark and light both read well.
+enum Theme {
+    // Spacing scale. Nothing in the UI uses a number off this scale.
+    static let xs: CGFloat = 4
+    static let s: CGFloat = 8
+    static let m: CGFloat = 12
+    static let l: CGFloat = 16
+
+    static let radius: CGFloat = 12
+    static let smallRadius: CGFloat = 8
+
+    /// The teal-to-indigo of the app icon, used for anything "live and healthy".
+    static let brand = LinearGradient(colors: [Color(red: 0.13, green: 0.78, blue: 0.72), Color(red: 0.36, green: 0.42, blue: 0.95)],
+                                      startPoint: .leading, endPoint: .trailing)
+    static let teal = Color(red: 0.13, green: 0.74, blue: 0.69)
+    static let indigo = Color(red: 0.40, green: 0.45, blue: 0.96)
+
+    /// The panel or window backdrop: opaque, so a dark desktop can't wash it out.
+    static let surface = Color(nsColor: .windowBackgroundColor)
+    /// A card on that backdrop: lighter in light mode, a step up in dark mode.
+    static let card = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.055) : NSColor(white: 1, alpha: 0.85)
+    })
+    static let stroke = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.09) : NSColor(white: 0, alpha: 0.08)
+    })
+    /// A recessed well inside a card (meters, tracks).
+    static let well = Color.primary.opacity(0.07)
+
+    static func title(_ size: CGFloat = 13) -> Font { .system(size: size, weight: .semibold, design: .rounded) }
+    static let label = Font.system(size: 9, weight: .bold, design: .rounded)
+    static let body = Font.system(size: 12)
+    static let small = Font.system(size: 10.5)
+    static let mono = Font.system(size: 10, weight: .medium).monospacedDigit()
+}
+
+/// A rounded card with the standard fill, hairline border and padding.
+struct CardBackground: ViewModifier {
+    var padding: CGFloat = Theme.m
+
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).fill(Theme.card))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).strokeBorder(Theme.stroke))
+    }
+}
+
+extension View {
+    func card(padding: CGFloat = Theme.m) -> some View { modifier(CardBackground(padding: padding)) }
+
+    /// Small caps section label, e.g. OUTPUT.
+    func sectionLabel() -> some View {
+        font(Theme.label).foregroundStyle(.tertiary).tracking(0.6)
+    }
+}

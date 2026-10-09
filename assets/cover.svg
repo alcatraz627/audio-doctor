@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 180" width="640" height="180" role="img" aria-label="Audio Doctor">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f1a24"/>
+      <stop offset="1" stop-color="#171a33"/>
+    </linearGradient>
+    <linearGradient id="brand" gradientUnits="userSpaceOnUse" x1="200" y1="0" x2="600" y2="0">
+      <stop offset="0" stop-color="#22c7b8"/>
+      <stop offset="1" stop-color="#5c6bf2"/>
+    </linearGradient>
+    <linearGradient id="phones" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="120" y2="100">
+      <stop offset="0" stop-color="#22c7b8"/>
+      <stop offset="1" stop-color="#5c6bf2"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="180" rx="18" fill="url(#bg)"/>
+
+  <!-- Pixel headphones with a heartbeat, on a 10px grid -->
+  <g fill="url(#phones)" transform="translate(40 30)">
+    <!-- headband -->
+    <rect x="30" y="0" width="60" height="10"/>
+    <rect x="20" y="10" width="10" height="10"/><rect x="90" y="10" width="10" height="10"/>
+    <rect x="10" y="20" width="10" height="20"/><rect x="100" y="20" width="10" height="20"/>
+    <!-- ear cups -->
+    <rect x="0" y="40" width="30" height="60" rx="4"/>
+    <rect x="90" y="40" width="30" height="60" rx="4"/>
+  </g>
+  <g fill="#ffffff" transform="translate(40 30)">
+    <!-- pulse between the cups -->
+    <rect x="30" y="70" width="10" height="10"/>
+    <rect x="40" y="70" width="10" height="10"/>
+    <rect x="50" y="50" width="10" height="30"/>
+    <rect x="60" y="70" width="10" height="30"/>
+    <rect x="70" y="70" width="10" height="10"/>
+    <rect x="80" y="70" width="10" height="10"/>
+  </g>
+
+  <!-- Wordmark -->
+  <text x="200" y="88" font-family="SF Pro Rounded, ui-rounded, -apple-system, Helvetica, Arial, sans-serif"
+        font-size="46" font-weight="700" fill="#ffffff">Audio Doctor</text>
+  <text x="202" y="120" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="17" fill="#9fb3c8">
+    Keeps your Mac's sound on the devices you prefer.</text>
+
+  <!-- Pixel pulse line along the bottom -->
+  <g fill="url(#brand)" opacity="0.9">
+    <rect x="200" y="146" width="140" height="4"/>
+    <rect x="340" y="138" width="6" height="12"/>
+    <rect x="346" y="126" width="6" height="24"/>
+    <rect x="352" y="146" width="6" height="22"/>
+    <rect x="358" y="146" width="6" height="12"/>
+    <rect x="364" y="140" width="6" height="10"/>
+    <rect x="370" y="146" width="230" height="4"/>
+  </g>
+</svg>
