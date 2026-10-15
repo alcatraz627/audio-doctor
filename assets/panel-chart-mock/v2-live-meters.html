@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><title>B: Live level meters</title>
+<link rel="stylesheet" href="panel.css"><script src="panel.js"></script></head><body><script>
+// Segmented LED meters for output L/R and the mic, with a peak-hold tick, a
+// noise-floor marker on the mic, and a 30 s scrolling mic sparkline.
+const SEG = 26, W = 236;
+const meter = (level, peak, noise) => {
+  let s = "";
+  for (let i = 0; i < SEG; i++) {
+    const on = i / SEG < level, c = i > SEG * .85 ? "var(--red)" : i > SEG * .7 ? "var(--orange)" : "var(--teal)";
+    s += `<rect x="${i * (W / SEG)}" y="0" width="${W / SEG - 2}" height="8" rx="1.5" fill="${on ? c : "var(--well)"}"/>`;
+  }
+  s += `<rect x="${peak * W}" y="-1" width="2" height="10" fill="var(--fg)"/>`;
+  if (noise != null) s += `<path d="M${noise * W},12 l-3,5 h6z" fill="var(--fg2)"/>`;
+  return `<svg width="${W}" height="${noise != null ? 18 : 9}">${s}</svg>`;
+};
+const spark = Array.from({ length: 90 }, (_, i) => .15 + .55 * Math.abs(Math.sin(i / 4) * Math.sin(i / 11)) + (i % 7 === 0 ? .1 : 0));
+const sw = 286, sh = 34;
+const sp = spark.map((v, i) => `${(i / 89) * sw},${sh - v * sh}`).join(" L");
+const chart = `
+<div class="chart-head"><span class="label">Levels · live</span><span class="val">peak hold 2 s</span></div>
+<div style="display:grid;grid-template-columns:44px 1fr;row-gap:7px;align-items:center" class="mono">
+  <span style="color:var(--fg2)">Out L</span>${meter(.62, .7)}
+  <span style="color:var(--fg2)">Out R</span>${meter(.58, .66)}
+  <span style="color:var(--fg2)">Mic</span>${meter(.74, .8, .12)}
+</div>
+<svg width="${sw}" height="${sh + 4}" style="margin-top:8px">
+  <defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--teal)" stop-opacity=".55"/><stop offset="1" stop-color="var(--teal)" stop-opacity="0"/></linearGradient></defs>
+  <path d="M0,${sh} L${sp} L${sw},${sh} Z" fill="url(#s)"/><path d="M${sp}" fill="none" stroke="var(--teal)" stroke-width="1.2"/>
+  <line x1="0" x2="${sw}" y1="${sh - .12 * sh}" y2="${sh - .12 * sh}" stroke="var(--fg3)" stroke-dasharray="2 3"/>
+</svg>
+<div class="mono" style="display:flex;justify-content:space-between;color:var(--fg3)"><span>mic · last 30 s</span><span>┄ room noise</span></div>
+<div class="caption">Mic: your voice sits 48 dB above the room. ▲ marks the noise floor.</div>`;
+renderPanel({ chart, chartFirst: true, tag: `<h3>B · Live level meters</h3>
+<b>Shows:</b> is sound actually flowing, and is the mic hearing you over the room.<br>
+<b>Channels:</b> form = segmented bars + sparkline; color = loudness zones; time = live / 30 s.<br>
+<b>Data: new.</b> Output needs a macOS audio tap (asks for "System Audio Recording" permission).
+The mic meter must only run while another app already has the mic open, or it would itself
+push the Bose into call mode.` });
+</script></body></html>

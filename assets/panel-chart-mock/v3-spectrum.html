@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset="utf-8"><title>C: What call mode cuts</title>
+<link rel="stylesheet" href="panel.css"><script src="panel.js"></script></head><body><script>
+// Frequency bars from 50 Hz to 20 kHz. Everything above 8 kHz is hatched:
+// that is what a 16 kHz call link cannot carry.
+const N = 36, W = 290, H = 70, bw = W / N;
+const freqs = Array.from({ length: N }, (_, i) => 50 * Math.pow(400, i / (N - 1)));
+const cutAt = freqs.findIndex(f => f > 8000);
+let bars = "";
+freqs.forEach((f, i) => {
+  const energy = Math.max(.08, Math.exp(-Math.pow(Math.log(f / 900), 2) / 3.2) * .95 + (f > 3000 && f < 9000 ? .22 : 0));
+  const h = energy * (H - 6), cut = i >= cutAt;
+  bars += `<rect x="${i * bw + 1}" y="${H - h}" width="${bw - 2}" height="${h}" rx="1.5"
+    fill="${cut ? "url(#hatch)" : "url(#g)"}" ${cut ? 'stroke="var(--red)" stroke-width=".6" opacity=".9"' : ""}/>`;
+});
+const xc = cutAt * bw;
+const chart = `
+<div class="chart-head"><span class="label">What you hear · spectrum</span><span class="val">call link: up to 8 kHz</span></div>
+<svg width="${W}" height="${H + 16}">
+  <defs><linearGradient id="g" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="var(--teal)"/><stop offset="1" stop-color="var(--indigo)"/></linearGradient>
+  <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="4" height="4" fill="var(--redwash)"/><line x1="0" y1="0" x2="0" y2="4" stroke="var(--red)" stroke-width="1.2" opacity=".55"/></pattern></defs>
+  <rect x="${xc}" y="0" width="${W - xc}" height="${H}" fill="var(--redwash)" rx="4"/>
+  ${bars}
+  <line x1="${xc}" x2="${xc}" y1="0" y2="${H}" stroke="var(--red)" stroke-dasharray="3 2"/>
+  <text x="${W - 3}" y="11" text-anchor="end" font-size="9" fill="var(--red)" font-weight="600">lost</text>
+  <rect x="${freqs.findIndex(f => f > 3000) * bw}" y="${H + 3}" width="${(freqs.findIndex(f => f > 10000) - freqs.findIndex(f => f > 3000)) * bw}" height="3" rx="1.5" fill="var(--orange)"/>
+  <text x="0" y="${H + 15}" font-size="8.5" fill="var(--fg3)">50 Hz</text>
+  <text x="${W / 2}" y="${H + 15}" font-size="8.5" fill="var(--orange)" text-anchor="middle">s · f · t live here</text>
+  <text x="${W}" y="${H + 15}" font-size="8.5" fill="var(--fg3)" text-anchor="end">20 kHz</text>
+</svg>
+<div class="caption">Coworkers' voices lose their crisp consonants above the red line. That's the "muffled" sound.</div>`;
+renderPanel({ chart, tag: `<h3>C · What call mode cuts</h3>
+<b>Shows:</b> why calls sound muffled: the hatched part of the sound never reaches you while the headset is in call mode.<br>
+<b>Channels:</b> form = frequency bars; pattern = lost range; time = live.<br>
+<b>Data: new.</b> Needs the same output tap as B. Could also run on a fixed demo sound so it needs no permission.` });
+</script></body></html>

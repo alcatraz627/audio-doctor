@@ -29,7 +29,9 @@
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Audio Doctor listens to your mic only while you run a mic test, to show its level and play back an echo.</string>
+    <string>Audio Doctor listens to your mic during a mic test, and shows its level while another app is already using it. Nothing is saved.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Audio Doctor reads what's playing only while its panel is open, to draw the level meters and spectrum. Nothing is recorded or saved.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Audio Doctor reconnects your Bluetooth headset to pull it out of low-quality call mode.</string>
 </dict>

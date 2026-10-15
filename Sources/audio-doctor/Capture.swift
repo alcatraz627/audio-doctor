@@ -10,7 +10,10 @@ enum Capture {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let tabs: [(String, DoctorView.Tab)] = DoctorView.Tab.allCases.map { ($0.rawValue.lowercased(), $0) }
         var views: [(String, AnyView, CGFloat?)] = [
-            ("menu", AnyView(MenuView(model: model, tester: tester, openDoctor: {}).padding(1)), nil),
+            ("menu", AnyView(MenuView(model: model, tester: tester, levels: LevelMonitor(model: model), openDoctor: {}).padding(1)), nil),
+            // The Levels card with a sample reading, since a capture run never starts the meters.
+            ("menu-levels", AnyView(MenuView(model: model, tester: tester, levels: LevelMonitor(model: model, fixed: .sample),
+                                             openDoctor: {}).padding(1)), nil),
             ("hover", AnyView(HoverCard(model: model).padding(1)), nil),
         ]
         for (name, tab) in tabs {

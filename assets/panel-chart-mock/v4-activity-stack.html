@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><title>D: App activity stream</title>
+<link rel="stylesheet" href="panel.css"><script src="panel.js"></script></head><body><script>
+// Mirrored stacked area: apps playing above the axis, apps recording below,
+// with the call-mode stretch shaded behind both.
+const W = 290, H = 46, n = HISTORY.length, x = i => (i / (n - 1)) * W;
+const play = [["factorio", "var(--teal)"], ["meet", "var(--indigo)"]];
+const rec = [["meet", "var(--indigo)"], ["granola", "var(--orange)"]];
+const band = 15;
+const stack = (list, dir) => {
+  let base = HISTORY.map(() => 0), out = "";
+  list.forEach(([k, c]) => {
+    const topv = HISTORY.map((s, i) => base[i] + (s[k] ? band : 0));
+    const pts = HISTORY.map((s, i) => `${x(i)},${H + dir * topv[i]}`).join(" L");
+    const back = HISTORY.map((s, i) => `${x(i)},${H + dir * base[i]}`).reverse().join(" L");
+    out += `<path d="M${pts} L${back} Z" fill="${c}" opacity=".85"/>`;
+    base = topv;
+  });
+  return out;
+};
+const cs = x(HISTORY.findIndex(s => s.call));
+const chart = `
+<div class="chart-head"><span class="label">Who's using audio · 10 min</span><span class="val">2 playing · 2 recording</span></div>
+<svg width="${W}" height="${H * 2 + 8}" viewBox="0 ${-4} ${W} ${H * 2 + 8}">
+  <rect x="${cs}" y="-4" width="${W - cs}" height="${H * 2 + 8}" fill="var(--redwash)" rx="4"/>
+  ${stack(play, -1)}${stack(rec, 1)}
+  <line x1="0" x2="${W}" y1="${H}" y2="${H}" stroke="var(--fg3)"/>
+  <text x="2" y="8" font-size="8.5" fill="var(--fg3)">▲ playing</text>
+  <text x="2" y="${H * 2}" font-size="8.5" fill="var(--fg3)">▼ recording</text>
+  <text x="${cs + 4}" y="8" font-size="9" fill="var(--red)" font-weight="600">call mode</text>
+</svg>
+<div style="display:flex;gap:10px;margin-top:4px;font-size:9.5px;color:var(--fg2)">
+  <span><span class="dot" style="background:var(--teal)"></span> Factorio</span>
+  <span><span class="dot" style="background:var(--indigo)"></span> Chrome · Meet</span>
+  <span><span class="dot" style="background:var(--orange)"></span> Granola</span></div>`;
+renderPanel({ chart, tag: `<h3>D · App activity stream</h3>
+<b>Shows:</b> which apps play and record over time, so "who opened the mic?" is answered by looking.<br>
+<b>Channels:</b> form = mirrored stacked area; color = app; shade = call mode; time = 10 min.<br>
+<b>Data:</b> already recorded. No new permissions.` });
+</script></body></html>

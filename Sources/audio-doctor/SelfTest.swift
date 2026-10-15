@@ -219,6 +219,46 @@ enum SelfTest {
         check(brioRef.matches(dev(8, "AppleUSBAudioEngine:Brio 100:5", "Brio 100", .input, .usb, ch: 1, rate: 48_000)),
               "a USB device on another port still matches by name")
 
+        // Levels: the mic meter only rides on a mic another app already has open
+        func client(_ name: String, rec: Bool, ins: [UInt32], me: Bool = false) -> ClientInfo {
+            ClientInfo(pid: me ? 1 : 2, bundleID: nil, name: name, outputDeviceIDs: [], inputDeviceIDs: ins,
+                       isPlaying: false, isRecording: rec, isSelf: me)
+        }
+        var meterSnap = AudioSnapshot()
+        meterSnap.devices = [boseOut, boseMic, mbpMic]
+        meterSnap.defaultOutputID = boseOut.objectID
+        meterSnap.defaultInputID = boseMic.objectID
+        check(Levels.micToMeter(meterSnap) == nil, "no one recording: the idle Bose mic is never opened")
+        meterSnap.clients = [client("Audio Doctor", rec: true, ins: [boseMic.objectID], me: true)]
+        check(Levels.micToMeter(meterSnap) == nil, "Audio Doctor's own reading doesn't count as someone using the mic")
+        meterSnap.clients = [client("Chrome", rec: true, ins: [mbpMic.objectID])]
+        check(Levels.micToMeter(meterSnap) == nil, "an app on another mic doesn't open the default one")
+        meterSnap.clients = [client("Chrome", rec: true, ins: [boseMic.objectID])]
+        check(Levels.micToMeter(meterSnap) == boseMic.objectID, "a call already using the Bose mic gets metered")
+
+        // Levels: arithmetic and wording
+        check(Levels.unit(db: -60) == 0 && Levels.unit(db: 0) == 1 && abs(Levels.unit(db: -30) - 0.5) < 0.001,
+              "-60 dB is an empty bar, 0 dB a full one")
+        check(Levels.micStats(blockDBs: Array(repeating: -40, count: 59)) == nil, "under 3 s of mic, no verdict yet")
+        let blocks = Array(repeating: Float(-70), count: 50) + Array(repeating: Float(-25), count: 50)
+        check(Levels.micStats(blockDBs: blocks).map { abs($0.clearance - 45) < 0.01 } == true,
+              "voice 45 dB over a quiet room reads as 45 dB")
+        check(Levels.cutBand(outputRate: 16_000).map { abs(Levels.bandEdges()[$0] - 8000) < 1500 } == true,
+              "a 16 kHz call link cuts the spectrum near 8 kHz")
+        check(Levels.cutBand(outputRate: 48_000) == nil, "48 kHz output carries the whole range")
+        var flat = [Float](repeating: -120, count: 1024)
+        flat[Int(1000.0 / (48_000.0 / 2 / 1024))] = -6
+        let bars = Levels.bands(binDBs: flat, sampleRate: 48_000)
+        let loudest = bars.firstIndex(of: bars.max()!)!
+        check(Levels.bandEdges()[loudest] <= 1000 && Levels.bandEdges()[loudest + 1] >= 950,
+              "a 1 kHz tone lights the bar around 1 kHz")
+        check(Levels.summary(output: boseOutCall, mic: Levels.MicStats(roomDB: -71, voiceDB: -23), micMetering: true,
+                             outputBlocked: false) == "You hear up to 8 kHz, so voices lose their s, f and t. Your voice is 48 dB above the room.",
+              "summary in a call says what's lost and how clear the mic is")
+        check(Levels.summary(output: boseOut, mic: nil, micMetering: false, outputBlocked: false)
+              == "Full range: 48 kHz stereo. The mic meter starts when an app uses the mic.",
+              "summary outside a call")
+
         // Learning UIDs and following renames
         var learner = s
         _ = learner.learn(from: [boseOut, mbpOut])

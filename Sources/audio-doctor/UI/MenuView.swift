@@ -6,6 +6,7 @@ import SwiftUI
 struct MenuView: View {
     @ObservedObject var model: DoctorModel
     @ObservedObject var tester: AudioTester
+    let levels: LevelMonitor
     let openDoctor: () -> Void
 
     var body: some View {
@@ -17,6 +18,7 @@ struct MenuView: View {
             RouteGraph(snapshot: model.snapshot, settings: model.settings, compact: true)
                 .padding(.vertical, Theme.xs)
                 .card(padding: Theme.s)
+            LevelsCard(levels: levels, output: model.snapshot.current(.output))
 
             VStack(spacing: Theme.m) {
                 RouteRow(model: model, tester: tester, direction: .output)

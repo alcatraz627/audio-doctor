@@ -28,6 +28,8 @@ final class AudioSystem: @unchecked Sendable {
             let name = CA.string(id, CA.address(kAudioObjectPropertyName)) ?? uid
             // macOS builds a temporary aggregate to play system sounds; it isn't a device anyone chose.
             if uid.hasPrefix("CADefaultDeviceAggregate") || name.hasPrefix("CADefaultDeviceAggregate") { continue }
+            // The Levels card's own hidden capture device.
+            if uid.hasPrefix(LevelMonitor.hiddenDevicePrefix) { continue }
             let transport = Transport(code: CA.value(id, CA.address(kAudioDevicePropertyTransportType), as: UInt32.self) ?? 0)
             let rate = CA.value(id, CA.address(kAudioDevicePropertyNominalSampleRate), as: Float64.self) ?? 0
             let running = (CA.value(id, CA.address(kAudioDevicePropertyDeviceIsRunningSomewhere), as: UInt32.self) ?? 0) != 0

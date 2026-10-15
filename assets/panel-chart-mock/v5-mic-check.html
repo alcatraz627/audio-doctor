@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><title>E: Mic check</title>
+<link rel="stylesheet" href="panel.css"><script src="panel.js"></script></head><body><script>
+// Dumbbell bars: room noise to your voice, per mic, from a 5 s check. The
+// numbers are this morning's real samples.
+const W = 140, lo = -80, hi = -10, sx = d => ((d - lo) / (hi - lo)) * W;
+const row = (name, sub, noise, voice, best) => `
+  <div style="display:grid;grid-template-columns:86px ${W}px 1fr;align-items:center;gap:6px;margin:6px 0">
+    <div><div style="font-weight:600;font-size:11px">${name}</div><div class="mono" style="color:var(--fg3)">${sub}</div></div>
+    <svg width="${W}" height="18">
+      <rect x="0" y="7" width="${W}" height="4" rx="2" fill="var(--well)"/>
+      <rect x="${sx(noise)}" y="6" width="${sx(voice) - sx(noise)}" height="6" rx="3" fill="${best ? "url(#g)" : "var(--fg3)"}"/>
+      <circle cx="${sx(noise)}" cy="9" r="4" fill="var(--bg)" stroke="var(--fg2)" stroke-width="1.5"/>
+      <circle cx="${sx(voice)}" cy="9" r="5" fill="${best ? "var(--indigo)" : "var(--fg2)"}"/>
+    </svg>
+    <div class="mono" style="font-weight:600;color:${best ? "var(--fg)" : "var(--fg2)"}">${voice - noise} dB</div>
+  </div>`;
+const chart = `
+<svg width="0" height="0" style="position:absolute"><defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="var(--teal)"/><stop offset="1" stop-color="var(--indigo)"/></linearGradient></defs></svg>
+<div class="chart-head"><span class="label">Mic check · room ○ → voice ●</span><span class="val">12:04, 5 s each</span></div>
+${row("Big Bose", "16 kHz · mono", -71, -23, true)}
+${row("MacBook mic", "48 kHz · mono", -48, -35, false)}
+<div class="caption">Bose: quiet and clear, but only up to 8 kHz, so it sounds muffled.
+MacBook: full range, more room noise (Meet filters most of it).</div>
+<div style="margin-top:8px;display:flex;gap:6px"><span class="ghost">Check mics again (5 s)</span><span class="ghost">Play back</span></div>`;
+renderPanel({ chart, tag: `<h3>E · Mic check</h3>
+<b>Shows:</b> each mic's clearance over the room, side by side, so you can pick the mic for a call by comparing them.<br>
+<b>Channels:</b> form = dumbbell bars; color = best mic; time = one 5 s check on demand.<br>
+<b>Data: new, on demand.</b> Records 5 s per mic when you press Check. It skips the headset mic unless it's already in call mode, so it never causes the drop it measures.` });
+</script></body></html>

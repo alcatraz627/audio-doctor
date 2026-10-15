@@ -55,6 +55,8 @@ final class AnchoredPanel: NSPanel {
 final class StatusController: NSObject {
     private let model: DoctorModel
     private let tester: AudioTester
+    /// Meters for the panel; they run only while the panel is open.
+    private let levels: LevelMonitor
     private let openDoctor: () -> Void
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menuPanel = AnchoredPanel(interactive: true)
@@ -67,6 +69,7 @@ final class StatusController: NSObject {
     init(model: DoctorModel, tester: AudioTester, openDoctor: @escaping () -> Void) {
         self.model = model
         self.tester = tester
+        self.levels = LevelMonitor(model: model)
         self.openDoctor = openDoctor
         super.init()
         guard let button = statusItem.button else { return }
@@ -146,7 +149,8 @@ final class StatusController: NSObject {
     private func openMenu() {
         guard let button = statusItem.button else { return }
         model.refresh()
-        let view = MenuView(model: model, tester: tester) { [weak self] in
+        levels.start()
+        let view = MenuView(model: model, tester: tester, levels: levels) { [weak self] in
             self?.closeMenu()
             self?.openDoctor()
         }
@@ -170,6 +174,7 @@ final class StatusController: NSObject {
         clickMonitor = nil
         menuPanel.orderOut(nil)
         menuPanel.contentViewController = nil
+        levels.stop()
         statusItem.button?.highlight(false)
     }
 }
