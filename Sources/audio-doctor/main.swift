@@ -4,6 +4,7 @@ import AppKit
 //
 //   --self-test   run the policy assertions, exit 0 on pass, 1 on failure
 //   --dump        print what CoreAudio reports right now, then exit
+//   --levels-probe [s]  run the Levels meters for s seconds and print readings
 //   --render-icon <dir>  write the app icon as an .iconset (build.sh turns it into .icns)
 //   (default)     start the menu-bar app
 //
@@ -24,6 +25,12 @@ if let i = args.firstIndex(of: "--render-icon"), i + 1 < args.count {
         print("render-icon failed: \(error)")
         exit(1)
     }
+}
+
+if let i = args.firstIndex(of: "--levels-probe") {
+    let secs = i + 1 < args.count ? Double(args[i + 1]) ?? 6 : 6
+    MainActor.assumeIsolated { LevelProbe.run(seconds: secs) }
+    exit(0)
 }
 
 if args.contains("--dump") {

@@ -67,10 +67,33 @@ final class LevelMonitor: ObservableObject {
         subscription = model.$snapshot.sink { [weak self] snap in
             MainActor.assumeIsolated { self?.follow(snap) }
         }
+        // macOS stops delivering output audio when nothing plays, so readings
+        // just stop arriving. Let the bars fall on their own when that happens.
+        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.settleIfQuiet() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        settleTimer = t
+    }
+
+    private var settleTimer: Timer?
+    private var lastOutputAt = Date.distantPast
+
+    private func settleIfQuiet() {
+        guard Date().timeIntervalSince(lastOutputAt) > 0.3 else { return }
+        var r = reading
+        r.left = 0
+        r.right = 0
+        r.bands = r.bands.map { $0 * 0.7 < 0.01 ? 0 : $0 * 0.7 }
+        if Date().timeIntervalSince(peakAt.left) > 2 { r.peakLeft = 0 }
+        if Date().timeIntervalSince(peakAt.right) > 2 { r.peakRight = 0 }
+        if r != reading { reading = r }
     }
 
     func stop() {
         subscription = nil
+        settleTimer?.invalidate()
+        settleTimer = nil
         output?.stop()
         output = nil
         mic?.stop()
@@ -87,8 +110,11 @@ final class LevelMonitor: ObservableObject {
             output?.stop()
             outputDeviceID = snap.defaultOutputID
             let uid = snap.current(.output)?.uid
+            // Readings arrive on the audio thread; hop to main before touching state.
             output = OutputTap.start(outputUID: uid) { [weak self] l, r, bands, silent in
-                MainActor.assumeIsolated { self?.took(left: l, right: r, bands: bands, silent: silent) }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.took(left: l, right: r, bands: bands, silent: silent) }
+                }
             }
             reading.outputRunning = output != nil
         }
@@ -97,7 +123,7 @@ final class LevelMonitor: ObservableObject {
             mic?.stop()
             mic = wanted.flatMap { id in
                 MicReader.start(deviceID: id) { [weak self] blockDB in
-                    MainActor.assumeIsolated { self?.took(micDB: blockDB) }
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.took(micDB: blockDB) } }
                 }
             }
             reading.micMetering = mic != nil
@@ -114,6 +140,7 @@ final class LevelMonitor: ObservableObject {
 
     private func took(left: Float, right: Float, bands: [Float], silent: Bool) {
         let now = Date()
+        lastOutputAt = now
         var r = reading
         r.left = left
         r.right = right

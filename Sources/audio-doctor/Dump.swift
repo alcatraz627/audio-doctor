@@ -25,3 +25,25 @@ enum Dump {
         }
     }
 }
+
+/// `audio-doctor --levels-probe [seconds]`: run the Levels card's meters for a
+/// few seconds without any UI and print what they read, once a second. Watches
+/// only; never changes devices.
+@MainActor
+enum LevelProbe {
+    static func run(seconds: Double) {
+        let model = DoctorModel(observeOnly: true)
+        model.start()
+        let levels = LevelMonitor(model: model)
+        levels.start()
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            let r = levels.reading
+            let bands = r.bands.map { String(format: "%.0f", $0 * 9) }.joined()
+            print(String(format: "out L %.2f R %.2f  mic %.2f (%@)  blocked=%@  bands %@",
+                         r.left, r.right, r.mic, r.micMetering ? "on" : "off", r.outputBlocked ? "yes" : "no", bands))
+        }
+        levels.stop()
+    }
+}
