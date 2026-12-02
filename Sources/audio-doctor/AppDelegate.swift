@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model = DoctorModel(observeOnly: args.contains("--observe"))
         tester.onActiveChange = { [weak model] active in model?.testerActive(active) }
         status = StatusController(model: model, tester: tester) { [weak self] in self?.showDoctor() }
+        AppMenu.install(appName: "Audio Doctor")
         model.start()
 
         if let i = args.firstIndex(of: "--capture"), i + 1 < args.count {
@@ -56,13 +57,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             w.setFrameAutosaveName("AudioDoctorWindow")
             window = w
         }
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        DockPresence.windowOpened()
         window?.makeKeyAndOrderFront(nil)
     }
 
     func windowWillClose(_ notification: Notification) {
         tester.stop()
-        NSApp.setActivationPolicy(.accessory)
+        DockPresence.windowClosed()
     }
 }

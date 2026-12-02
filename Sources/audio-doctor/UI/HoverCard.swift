@@ -49,7 +49,7 @@ struct HoverCard: View {
         }
         .padding(12)
         .frame(width: 320)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(VisualEffect(material: .toolTip, cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke))
     }
 

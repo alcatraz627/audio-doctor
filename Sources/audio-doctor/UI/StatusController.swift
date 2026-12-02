@@ -154,7 +154,7 @@ final class StatusController: NSObject {
             self?.closeMenu()
             self?.openDoctor()
         }
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(VisualEffect(material: .popover, cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke))
         // The window follows the controller's preferred size, so the panel grows
         // and shrinks with its content (downward, thanks to keepsTopEdge).

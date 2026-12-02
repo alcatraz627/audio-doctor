@@ -1,0 +1,51 @@
+# Audio Doctor agent guide
+
+Reader: an agent about to change this repo.
+
+Audio Doctor keeps macOS sound on the devices the owner ranked, in that order,
+and explains each choice. It changes the system's default devices, so a bug
+here moves the owner's audio somewhere they did not ask for.
+
+## Layout
+
+| Part | Code | Job |
+|---|---|---|
+| Core | `Sources/audio-doctor/Core/` | CoreAudio and Bluetooth reads, the tester, level meters |
+| Policy | `Sources/audio-doctor/Policy/` | Pure decisions: diagnosis, healing, settings |
+| Model | `Sources/audio-doctor/DoctorModel.swift` | Runs the policy and holds what the UI shows |
+| UI | `Sources/audio-doctor/UI/` | Menu bar icon, panel, hover card, Doctor window |
+| App menu | `Sources/audio-doctor/AppMenu.swift` | The shared menu bar and Dock presence |
+| Packaging | `build.sh`, `Resources/Info.plist` | Wraps the SwiftPM binary into a signed `.app` |
+
+## Build, run, test
+
+```bash
+./build.sh                 # build Audio Doctor.app
+./build.sh --install       # build, copy to ~/Applications, launch
+./build.sh --test          # the policy self-test (no XCTest: it needs full Xcode)
+./build.sh --dev --observe # a separate copy that explains but never changes devices
+./build.sh --dev-stop      # stop that copy
+.build/debug/audio-doctor --dump    # devices, formats, and which apps use audio
+```
+
+## Before calling a change done
+
+1. `./build.sh --test` passes.
+2. For a policy change, run the observe-only copy against real devices and read
+   its explanations.
+3. For a UI change, open the panel and the Doctor window on the real screen, in
+   dark and light. The panel's translucent backdrop only shows there.
+
+## Release
+
+Bump `CFBundleShortVersionString` in `Resources/Info.plist`, add the
+`CHANGELOG.md` entry, run the self-test, commit and push, then
+`gh release create vX.Y.Z --notes-file <notes>`.
+
+## Constraints
+
+- Never fight forever: when something keeps switching a device back, pause and
+  say what.
+- Every device shows why it is the one in use.
+- The app follows the shared Mac app standard:
+  `~/.claude/features/macos-menubar-widget.md` §15.

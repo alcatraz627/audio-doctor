@@ -58,6 +58,8 @@ Then set your order under **Doctor → Priority**. The first Bluetooth reconnect
 | Document | What's in it |
 |---|---|
 | [How it works](docs/how-it-works.md) | How it decides, what it will never do, the stuck-call-mode rules, and what each surface is for |
+| [AGENTS.md](AGENTS.md) | Layout, every build and test command, and what to check before a change is done |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
 
 ## License
 
