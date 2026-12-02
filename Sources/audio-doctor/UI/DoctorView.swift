@@ -37,7 +37,9 @@ struct DoctorView: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
-        .background(Theme.surface)
+        // The window's backdrop is the system's translucent material; the
+        // cards on it stay near-solid so their text reads on any wallpaper.
+        .background(VisualEffect(material: .underWindowBackground).ignoresSafeArea())
         .frame(minWidth: 600, idealWidth: 660, minHeight: 420, idealHeight: 620)
     }
 }

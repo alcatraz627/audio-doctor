@@ -49,12 +49,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                              backing: .buffered, defer: false)
             w.title = "Audio Doctor"
             w.titlebarAppearsTransparent = true
+            w.isOpaque = false
+            w.backgroundColor = .clear
             w.isReleasedWhenClosed = false
             w.delegate = self
             w.contentViewController = NSHostingController(rootView: DoctorView(model: model, tester: tester))
             w.setContentSize(NSSize(width: 620, height: 520))
             w.center()
             w.setFrameAutosaveName("AudioDoctorWindow")
+            DockPresence.decorate(w)
             window = w
         }
         DockPresence.windowOpened()

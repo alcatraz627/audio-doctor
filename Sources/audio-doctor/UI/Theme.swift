@@ -20,11 +20,13 @@ enum Theme {
     static let teal = Color(red: 0.13, green: 0.74, blue: 0.69)
     static let indigo = Color(red: 0.40, green: 0.45, blue: 0.96)
 
-    /// The panel or window backdrop: opaque, so a dark desktop can't wash it out.
+    /// An opaque backdrop, for the few places that must not show the desktop.
+    /// The panel and the window use the translucent `VisualEffect` instead.
     static let surface = Color(nsColor: .windowBackgroundColor)
-    /// A card on that backdrop: lighter in light mode, a step up in dark mode.
+    /// A card on the translucent backdrop: near-solid, so its text reads on any
+    /// wallpaper while the backdrop around it shows through.
     static let card = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.055) : NSColor(white: 1, alpha: 0.85)
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.16, alpha: 0.94) : NSColor(white: 1, alpha: 0.92)
     })
     static let stroke = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.09) : NSColor(white: 0, alpha: 0.08)
