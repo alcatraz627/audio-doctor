@@ -617,6 +617,8 @@ struct SettingsTab: View {
                            $model.settings.respectManualSwitches)
                     toggle("Alert sounds follow output", "Send system alert sounds to the same device as everything else.",
                            $model.settings.alertsFollowOutput)
+                    toggle("Show in Dock and app switcher", "While this window is open. macOS shows the two together.",
+                           Binding(get: { DockPresence.showsInSwitcher }, set: { DockPresence.showsInSwitcher = $0 }))
                     toggle("Launch at login", "Start Audio Doctor when you log in.",
                            Binding(get: { model.loginState != .off }, set: { model.setLaunchAtLogin($0) }))
                     if model.loginState == .needsApproval {
@@ -657,7 +659,8 @@ struct SettingsTab: View {
                 Text(detail).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
-            Toggle("", isOn: binding).toggleStyle(.switch).controlSize(.mini).labelsHidden()
+            Toggle(title, isOn: binding).toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                .accessibilityHint(detail)
         }
         .disabled(disabled)
     }
