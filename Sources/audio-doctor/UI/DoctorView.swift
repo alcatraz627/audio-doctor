@@ -659,7 +659,9 @@ struct SettingsTab: View {
                 Text(detail).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
+            // A hidden label leaves the switch with no name for VoiceOver, so name it here.
             Toggle(title, isOn: binding).toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                .accessibilityLabel(title)
                 .accessibilityHint(detail)
         }
         .disabled(disabled)

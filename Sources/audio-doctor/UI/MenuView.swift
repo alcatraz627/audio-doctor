@@ -81,6 +81,7 @@ struct MenuView: View {
             VStack(alignment: .trailing, spacing: 1) {
                 Toggle("Auto-heal", isOn: Binding(get: { model.settings.enabled }, set: { model.settings.enabled = $0 }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                    .accessibilityLabel("Auto-heal")
                     .disabled(model.observeOnly)
                 Text("Auto-heal").font(.system(size: 9)).foregroundStyle(.tertiary)
             }

@@ -65,6 +65,8 @@ struct ChipButton: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        // A plain-styled button does not pass its label on to VoiceOver by itself.
+        .accessibilityLabel(title)
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
     }
 }

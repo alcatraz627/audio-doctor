@@ -104,6 +104,8 @@ final class StatusController: NSObject {
             button.image = IconArt.menuBarImage(badge: badge, dimmed: !model.isHealing)
         }
         button.toolTip = nil   // the hover card replaces the tooltip
+        // Without a label VoiceOver names the icon "status menu", not the app.
+        button.setAccessibilityLabel(model.isHealing ? "Audio Doctor, auto-heal on" : "Audio Doctor, auto-heal off")
     }
 
     // MARK: Hover card
