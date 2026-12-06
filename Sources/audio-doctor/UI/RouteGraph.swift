@@ -80,6 +80,8 @@ struct GraphNode: Identifiable {
     let callMode: Bool
     let active: Bool
     let rank: Int?
+    /// The full text for the hint: the whole name and what the box means, since the box truncates.
+    var help = ""
     var rect: CGRect = .zero
 }
 
@@ -141,9 +143,13 @@ struct GraphLayout {
         if shown.isEmpty {
             // Nothing using audio: show the Mac itself routing mic to speaker.
             let known = s.clientsAvailable
-            middle.append(GraphNode(id: "hub", kind: .hub, title: known ? "Mac" : "Apps unknown",
-                                    subtitle: known ? (compact ? "idle" : "nothing playing or recording") : "macOS isn't reporting apps",
-                                    symbol: "laptopcomputer", inUse: false, callMode: false, active: false, rank: nil))
+            // Before the first read nothing is known, so the Mac is not yet "idle".
+            let read = s.takenAt != .distantPast
+            middle.append(GraphNode(id: "hub", kind: .hub, title: !read ? "Checking" : known ? "Mac" : "Apps unknown",
+                                    subtitle: !read ? "" : known ? (compact ? "idle" : "nothing in use") : "macOS isn't reporting apps",
+                                    symbol: "laptopcomputer", inUse: false, callMode: false, active: false, rank: nil,
+                                    help: !read ? "Waiting for the first read of your devices"
+                                        : known ? "This Mac, with nothing playing or recording" : "macOS isn't reporting which apps use audio"))
             if let m = s.current(.input) { links.append(("mic-\(m.id)", "hub", .standby)) }
             if let o = s.current(.output) { links.append(("hub", "spk-\(o.id)", .standby)) }
         }
@@ -151,7 +157,8 @@ struct GraphLayout {
             let role = [c.isRecording ? "recording" : nil, c.isPlaying ? "playing" : nil].compactMap { $0 }.joined(separator: " · ")
             middle.append(GraphNode(id: "app-\(c.pid)", kind: .app, title: c.name, subtitle: compact ? "" : role,
                                     symbol: c.isSystem ? "bell" : c.isSelf ? "stethoscope" : "app.badge",
-                                    inUse: false, callMode: false, active: true, rank: nil))
+                                    inUse: false, callMode: false, active: true, rank: nil,
+                                    help: role.isEmpty ? c.name : "\(c.name), \(role.replacingOccurrences(of: " · ", with: " and "))"))
             if c.isRecording {
                 for id in c.inputDeviceIDs.isEmpty ? [s.defaultInputID] : c.inputDeviceIDs {
                     guard let d = s.device(objectID: id, .input) else { continue }
@@ -167,7 +174,8 @@ struct GraphLayout {
         }
         if apps.count > shown.count {
             middle.append(GraphNode(id: "more", kind: .more, title: "+\(apps.count - shown.count) more", subtitle: "",
-                                    symbol: "ellipsis", inUse: false, callMode: false, active: false, rank: nil))
+                                    symbol: "ellipsis", inUse: false, callMode: false, active: false, rank: nil,
+                                    help: "\(apps.count - shown.count) more apps use audio"))
         }
     }
 
@@ -177,8 +185,12 @@ struct GraphLayout {
         let khz = d.sampleRate >= 1000 ? String(format: "%g kHz", (d.sampleRate / 100).rounded() / 10) : "?"
         let title = compact ? ch : d.name
         let sub = compact ? khz : (d.isVirtual ? "virtual · \(d.formatLabel)" : "\(d.transport.label) · \(d.formatLabel)")
+        // The compact box shows only the channels and rate, so its hint is where the device is named.
+        let rank = settings.rank(of: d).map { $0 + 1 }
+        let help = compact ? "\(d.name), \(ch), \(khz)"
+            : rank.map { "\(d.name), number \($0) on your list" } ?? d.name
         return GraphNode(id: (kind == .mic ? "mic-" : "spk-") + d.id, kind: kind, title: title, subtitle: sub, symbol: d.symbol,
-                         inUse: inUse, callMode: callMode, active: active, rank: settings.rank(of: d).map { $0 + 1 })
+                         inUse: inUse, callMode: callMode, active: active, rank: rank, help: help)
     }
 
     /// Positions for every node and edge at this size.
@@ -238,6 +250,7 @@ struct GraphNodeView: View {
                         .lineLimit(1).minimumScaleFactor(0.75)
                     if let rank = node.rank, !compact {
                         Text("#\(rank)").font(.system(size: 9, weight: .bold, design: .rounded)).foregroundStyle(.tertiary)
+                            .hint("Number \(rank) on your list")
                     }
                 }
                 if !node.subtitle.isEmpty {
@@ -259,7 +272,7 @@ struct GraphNodeView: View {
             guard node.active || node.inUse else { return }
             withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { pulse = true }
         }
-        .help(node.subtitle.isEmpty ? node.title : "\(node.title) · \(node.subtitle)")
+        .hint(node.help)
     }
 
     private var glow: Color { node.callMode ? .red : Theme.teal }

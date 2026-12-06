@@ -73,6 +73,9 @@ struct OverviewTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.m) {
+            if model.readStuck {
+                Banner(symbol: "exclamationmark.triangle", text: DoctorModel.stuckReadAdvice, tint: .orange)
+            }
             HeroCard(model: model)
             let notes = model.findings.filter { $0.id != "ok" }
             if !notes.isEmpty {
@@ -100,24 +103,33 @@ struct HeroCard: View {
     var body: some View {
         let worst = Diagnosis.worst(model.findings)
         let issues = model.findings.filter { $0.severity >= .warn }.count
+        let checking = !model.hasRead
         HStack(alignment: .center, spacing: Theme.l) {
             VStack(alignment: .leading, spacing: Theme.s) {
                 ZStack {
-                    Circle().fill(worst == .ok ? AnyShapeStyle(Theme.brand) : AnyShapeStyle(worst.color.gradient))
+                    Circle().fill(checking ? AnyShapeStyle(Theme.well)
+                                  : worst == .ok ? AnyShapeStyle(Theme.brand) : AnyShapeStyle(worst.color.gradient))
                         .frame(width: 44, height: 44)
-                    Image(systemName: worst == .ok ? "checkmark" : worst == .bad ? "xmark" : "exclamationmark")
-                        .font(.system(size: 19, weight: .bold)).foregroundStyle(.white)
+                    Image(systemName: checking ? "questionmark" : worst == .ok ? "checkmark" : worst == .bad ? "xmark" : "exclamationmark")
+                        .font(.system(size: 19, weight: .bold)).foregroundStyle(checking ? Color.secondary : Color.white)
                 }
-                Text(issues == 0 ? (worst == .ok ? "Healthy" : "Working") : issues == 1 ? "1 issue" : "\(issues) issues")
+                .hint(checking ? nil : worst > .ok ? model.findings.first(where: { $0.severity == worst })?.title : "Audio looks healthy")
+                Text(checking ? "Checking" : issues == 0 ? (worst == .ok ? "Healthy" : "Working") : issues == 1 ? "1 issue" : "\(issues) issues")
                     .font(Theme.title(20))
                 Text(model.observeOnly ? "Observe only" : model.isHealing ? "Auto-heal on" : "Auto-heal off")
                     .font(Theme.small).foregroundStyle(model.isHealing ? Color.secondary : Color.orange)
+                if model.slowRead && !model.readStuck {
+                    HStack(spacing: 5) {
+                        ProgressView().controlSize(.mini)
+                        Text("Reading devices").font(Theme.small).foregroundStyle(.tertiary)
+                    }
+                }
             }
             .frame(width: 130, alignment: .leading)
             VStack(spacing: Theme.s) {
                 ForEach(Direction.allCases, id: \.self) { d in
                     DeviceSummary(direction: d, device: model.snapshot.current(d), why: model.explanations[d] ?? "",
-                                  pinned: model.overrides[d] != nil)
+                                  pinned: model.overrides[d] != nil, checking: checking)
                 }
             }
         }
@@ -131,6 +143,7 @@ struct DeviceSummary: View {
     let device: DeviceInfo?
     let why: String
     let pinned: Bool
+    var checking = false
 
     var body: some View {
         HStack(alignment: .top, spacing: Theme.m) {
@@ -145,9 +158,12 @@ struct DeviceSummary: View {
                 HStack(spacing: 6) {
                     Text(direction.label.uppercased()).sectionLabel()
                     if let device { FormatBadge(device: device) }
-                    if pinned { Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(.orange) }
+                    if pinned {
+                        Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(.orange).hint("Pinned by you")
+                    }
                 }
-                Text(device?.name ?? "None").font(Theme.title(13)).lineLimit(1)
+                Text(device?.name ?? (checking ? "Checking" : "None")).font(Theme.title(13)).lineLimit(1)
+                    .hint(device?.name)
                 Text(why).font(Theme.small).foregroundStyle(.secondary).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -165,32 +181,73 @@ struct TestCard: View {
     private var output: DeviceInfo? { model.snapshot.current(.output) }
     private var input: DeviceInfo? { model.snapshot.current(.input) }
 
+    /// One line under the mic chips saying what a wait is for and how long is left.
+    @ViewBuilder private var micStatus: some View {
+        if tester.waitingForMic != nil {
+            Text("Waiting for microphone permission").font(.system(size: 10)).foregroundStyle(.secondary)
+        } else if tester.mode == .recording || tester.mode == .playing {
+            TimelineView(.periodic(from: .now, by: 0.5)) { tl in
+                let left = max(0, Int((tester.phaseEnds?.timeIntervalSince(tl.date) ?? 0).rounded(.up)))
+                Text("\(tester.mode == .recording ? "Recording" : "Playing back"), \(left) s left")
+                    .font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// Why every chip is locked right now, or nil when they are free.
+    private var lockReason: String? {
+        if tester.waitingForMic != nil { return "Waiting for microphone permission" }
+        if tester.isBusy && tester.mode != .meter { return "Waiting for the running test to finish" }
+        return nil
+    }
+
     var body: some View {
         Card(title: "Test", trailing: AnyView(
             Text("tests use the devices shown here; auto-heal holds still while one runs")
                 .font(.system(size: 9.5)).foregroundStyle(.tertiary))) {
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Speakers: \(output?.name ?? "none")").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    Text("Speakers: \(output?.name ?? (model.hasRead ? "none" : "checking"))").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                     HStack(spacing: 6) {
-                        ChipButton(title: "Left → Right", symbol: "headphones", tint: .primary) { tester.stereoCheck() }
-                        ChipButton(title: "Left", symbol: "l.circle") { tester.playTone(.left) }
-                        ChipButton(title: "Right", symbol: "r.circle") { tester.playTone(.right) }
+                        let both = tester.checkingStereo
+                        let left = !both && tester.mode == .tone(.left)
+                        let right = !both && tester.mode == .tone(.right)
+                        ChipButton(title: "Left → Right", symbol: "headphones", tint: .primary,
+                                   help: both ? "Playing now" : lockReason ?? "Play a low note left, then a high note right",
+                                   busy: both) { if !both { tester.stereoCheck() } }
+                            .disabled(lockReason != nil && !both)
+                        ChipButton(title: "Left", symbol: "l.circle",
+                                   help: left ? "Playing now" : lockReason ?? "Play a note in the left ear only",
+                                   busy: left) { if !left { tester.playTone(.left) } }
+                            .disabled(lockReason != nil && !left)
+                        ChipButton(title: "Right", symbol: "r.circle",
+                                   help: right ? "Playing now" : lockReason ?? "Play a note in the right ear only",
+                                   busy: right) { if !right { tester.playTone(.right) } }
+                            .disabled(lockReason != nil && !right)
                     }
                     EarIndicator(mode: tester.mode)
                 }
                 Divider()
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Mic: \(input?.name ?? "none")").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    Text("Mic: \(input?.name ?? (model.hasRead ? "none" : "checking"))").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                     HStack(spacing: 6) {
+                        let asking = tester.waitingForMic == .meter
+                        let echo = tester.waitingForMic == .echo || tester.mode == .recording || tester.mode == .playing
                         if tester.mode == .meter {
-                            ChipButton(title: "Stop", symbol: "stop.fill", tint: .red) { tester.stop() }
+                            ChipButton(title: "Stop", symbol: "stop.fill", tint: .red, help: "Stop the mic level") { tester.stop() }
                         } else {
-                            ChipButton(title: "Level", symbol: "waveform", tint: .primary) { tester.startMeter() }
+                            ChipButton(title: "Level", symbol: "waveform", tint: .primary,
+                                       help: asking ? "Waiting for microphone permission" : lockReason ?? "Show the live mic level",
+                                       busy: asking) { if !asking { tester.startMeter() } }
+                                .disabled(lockReason != nil && !asking)
                         }
-                        ChipButton(title: tester.mode == .recording ? "Recording…" : tester.mode == .playing ? "Playing back…" : "Echo test",
-                                   symbol: "repeat", tint: tester.mode == .recording ? .red : .primary) { tester.echoTest() }
+                        ChipButton(title: tester.mode == .recording ? "Recording" : tester.mode == .playing ? "Playing back" : "Echo test",
+                                   symbol: "repeat", tint: tester.mode == .recording ? .red : .primary,
+                                   help: echo ? "Record 4 seconds, then play it back" : lockReason ?? "Record 4 seconds, then play it back",
+                                   busy: echo) { if !echo { tester.echoTest() } }
+                            .disabled(lockReason != nil && !echo)
                     }
+                    micStatus
                     LevelMeter(level: tester.level, peak: tester.peak).frame(height: 7)
                     if input?.transport.isBluetooth == true {
                         Text("Testing a headset mic puts the headset in call mode while the test runs.")
@@ -198,7 +255,6 @@ struct TestCard: View {
                     }
                 }
             }
-            .disabled(tester.isBusy && tester.mode != .meter)
             StereoQuestion(model: model, tester: tester)
             TestProblem(tester: tester)
         }
@@ -212,8 +268,8 @@ struct EarIndicator: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            ear("L", lit: mode == .tone(.left) || mode == .tone(.both))
-            ear("R", lit: mode == .tone(.right) || mode == .tone(.both))
+            ear("L", lit: mode == .tone(.left) || mode == .tone(.both)).hint("Left ear")
+            ear("R", lit: mode == .tone(.right) || mode == .tone(.both)).hint("Right ear")
             Text("You should hear the lower note only on the left and the higher one only on the right. Either in both ears means mono.")
                 .font(.system(size: 9.5)).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
         }
@@ -295,13 +351,18 @@ struct OrderList: View {
         let isCurrent = live != nil && model.snapshot.current(direction)?.id == live?.id
         let hidden = live.map(model.isHidden) ?? model.settings.hidden.contains { $0.name == ref.name }
         var note: String?
-        if model.settings.matchCount(ref, in: model.snapshot.devices, direction) > 1 {
-            note = "2 devices match"
+        var noteHelp: String?
+        let matches = model.settings.matchCount(ref, in: model.snapshot.devices, direction)
+        if matches > 1 {
+            note = "\(matches) devices match"
+            noteHelp = "\(matches) connected devices fit this entry"
         } else if direction == .input, model.settings.avoidCallMode, let dev = live,
                   let out = model.snapshot.current(.output), out.transport.isBluetooth, dev.isSameHardware(as: out) {
             note = "skipped: keeps \(out.name) in stereo"
+            noteHelp = "Its mic is skipped so the headset stays in stereo"
         }
         return PriorityRow(index: i, name: ref.name, connected: live != nil, inUse: isCurrent, hidden: hidden, note: note,
+                           noteHelp: noteHelp,
                            canMoveUp: i > 0, canMoveDown: i < refs.count - 1,
                            moveUp: { move(i, by: -1) }, moveDown: { move(i, by: 1) }, remove: { remove(i) })
             .frame(height: Self.rowH - 4)
@@ -327,7 +388,8 @@ struct OrderList: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Add a device")
+        .accessibilityLabel("Add a device")
+        .hint("Add a device")
     }
 
     private func move(_ i: Int, by delta: Int) {
@@ -364,6 +426,7 @@ struct PriorityRow: View {
     let inUse: Bool
     let hidden: Bool
     var note: String?
+    var noteHelp: String?
     let canMoveUp: Bool
     let canMoveDown: Bool
     let moveUp: () -> Void
@@ -374,22 +437,24 @@ struct PriorityRow: View {
     var body: some View {
         HStack(spacing: 6) {
             Text("\(index + 1)").font(.system(size: 10).monospacedDigit()).foregroundStyle(.tertiary).frame(width: 12)
+                .hint("Number \(index + 1) on your list")
             Circle().fill(connected ? Color.green : Color.secondary.opacity(0.3)).frame(width: 6, height: 6)
-                .help(connected ? "Connected" : "Not connected")
+                .hint(connected ? "Connected" : "Not connected")
             Text(name).font(.system(size: 12, weight: inUse ? .semibold : .regular))
                 .foregroundStyle(connected && !hidden ? .primary : .secondary).lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .layoutPriority(1)
+                .hint(name)
             if hidden {
                 Image(systemName: "eye.slash").font(.system(size: 9)).foregroundStyle(.orange)
-                    .help("Hidden on the Devices tab, so it is never chosen even though it is listed")
+                    .hint("Hidden, so never chosen")
             }
             Spacer(minLength: 2)
             // Status and controls share one fixed slot and crossfade, so the name never reflows on hover.
             ZStack(alignment: .trailing) {
                 Group {
                     if let note {
-                        Text(note).foregroundStyle(.orange)
+                        Text(note).foregroundStyle(.orange).hint(noteHelp)
                     } else if inUse {
                         Text("IN USE").font(.system(size: 8, weight: .bold))
                             .padding(.horizontal, 5).padding(.vertical, 2)
@@ -402,9 +467,12 @@ struct PriorityRow: View {
                 .font(.system(size: 9.5)).lineLimit(1)
                 .opacity(hover ? 0 : 1)
                 HStack(spacing: 0) {
-                    IconButton(symbol: "arrow.up", help: "Move up", size: 9, action: moveUp).disabled(!canMoveUp)
-                    IconButton(symbol: "arrow.down", help: "Move down", size: 9, action: moveDown).disabled(!canMoveDown)
-                    IconButton(symbol: "xmark", help: "Remove from list", size: 9, action: remove)
+                    IconButton(symbol: "arrow.up", label: "Move \(name) up", help: canMoveUp ? "Move up" : "Already first",
+                               size: 9, action: moveUp).disabled(!canMoveUp)
+                    IconButton(symbol: "arrow.down", label: "Move \(name) down", help: canMoveDown ? "Move down" : "Already last",
+                               size: 9, action: moveDown).disabled(!canMoveDown)
+                    IconButton(symbol: "xmark", label: "Remove \(name) from list", help: "Remove from list",
+                               size: 9, action: remove)
                 }
                 .opacity(hover ? 1 : 0)
                 .allowsHitTesting(hover)
@@ -440,8 +508,9 @@ struct DevicesTab: View {
                     Text("Hidden, not connected:").font(.system(size: 10.5)).foregroundStyle(.secondary)
                     FlowLayout {
                         ForEach(ghosts) { ref in
-                            ChipButton(title: ref.name, symbol: "eye.slash") { model.settings.hidden.removeAll { $0 == ref } }
-                                .help("Unhide \(ref.name)")
+                            ChipButton(title: ref.name, symbol: "eye.slash", help: "Unhide \(ref.name)") {
+                                model.settings.hidden.removeAll { $0 == ref }
+                            }
                         }
                     }
                 }
@@ -455,12 +524,14 @@ struct DevicesTab: View {
             Image(systemName: d.symbol).frame(width: 18).foregroundStyle(hidden ? .tertiary : .secondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text(d.name).font(.system(size: 12)).lineLimit(1).foregroundStyle(hidden ? .secondary : .primary)
+                    .hint("\(d.name)\nUID: \(d.uid)")
                 HStack(spacing: 5) {
                     if model.snapshot.current(d.direction)?.id == d.id {
                         Text("IN USE").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.accentColor)
                     }
                     Text("\(d.transport.label) · \(d.formatLabel)").font(.system(size: 9.5)).foregroundStyle(.tertiary)
                         .lineLimit(1)
+                        .hint("\(d.transport.label), \(d.formatLabel)")
                 }
             }
             Spacer()
@@ -475,9 +546,8 @@ struct DevicesTab: View {
                     .foregroundStyle(hidden ? Color.orange : Color.primary)
             }
             .buttonStyle(.plain)
-            .help(hidden ? "Click to show \(d.name) in menus" : "Click to hide \(d.name) from menus and never pick it")
+            .hint(hidden ? "Show in menus" : "Hide from menus, never picked")
         }
-        .help("UID: \(d.uid)")
     }
 }
 
@@ -504,12 +574,13 @@ struct ActivityTab: View {
                     .controlSize(.small)
                 Button(copied == "diag" ? "Copied" : "Copy diagnosis") { copy(model.diagnosisReport(), "diag") }
                     .controlSize(.small)
-                    .help("Devices, apps, findings, your lists and the recent log, as text to paste anywhere")
+                    .hint("Copy devices, findings and the log as text")
             })) {
                 HStack(spacing: 4) {
                     Text("Kept in memory for this session. The full history is in").font(.system(size: 10)).foregroundStyle(.tertiary)
                     Button("activity.log") { NSWorkspace.shared.activateFileViewerSelecting([DoctorModel.logURL]) }
                         .buttonStyle(.link).font(.system(size: 10))
+                        .hint("Show activity.log in Finder")
                 }
                 FlowLayout {
                     ForEach(LogEntry.Kind.allCases, id: \.self) { k in
@@ -555,7 +626,7 @@ struct ActivityTab: View {
             .opacity(count == 0 ? 0.55 : 1)
         }
         .buttonStyle(.plain)
-        .help(on ? "Click to hide \(k.label.lowercased()) events" : "Click to show \(k.label.lowercased()) events")
+        .hint(on ? "Hide \(k.label.lowercased())" : "Show \(k.label.lowercased())")
     }
 
     private func color(_ k: LogEntry.Kind) -> Color {
@@ -641,7 +712,7 @@ struct SettingsTab: View {
             }
             HStack {
                 Spacer()
-                Button("Reset preferences…", role: .destructive) { confirmReset = true }
+                Button("Reset preferences", role: .destructive) { confirmReset = true }
                     .controlSize(.small)
                     .confirmationDialog("Reset Audio Doctor's preferences?", isPresented: $confirmReset) {
                         Button("Reset", role: .destructive) { model.settings = .defaults }

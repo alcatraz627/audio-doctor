@@ -178,6 +178,10 @@ enum SelfTest {
         callSnap.clients = []
         f = Diagnosis.findings(callSnap, settings: s, state: restoringState)
         check(f.contains { $0.title.hasPrefix("Reconnecting") && $0.actions.isEmpty }, "while reconnecting, say so and offer nothing")
+        restoringState.restoreProgress = [boseOutCall.id: "Try 2 of 3"]
+        f = Diagnosis.findings(callSnap, settings: s, state: restoringState)
+        check(f.contains { $0.busy && $0.detail.hasPrefix("Try 2 of 3") && !$0.title.contains("…") },
+              "a reconnect shows its try number on a busy row, with no ellipsis")
         let okSnap = AudioSnapshot(devices: [boseOut, boseMic, mbpMic], defaultOutputID: 1, defaultInputID: 6)
         f = Diagnosis.findings(okSnap, settings: s, state: DoctorState())
         check(f.map(\.id) == ["ok"], "stereo Bose with MacBook mic is healthy")

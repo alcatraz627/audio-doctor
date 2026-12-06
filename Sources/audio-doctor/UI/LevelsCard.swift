@@ -16,8 +16,8 @@ struct LevelsCard: View {
                 Text("peak hold 2 s").font(.system(size: 10)).foregroundStyle(.secondary)
             }
             Grid(alignment: .leading, horizontalSpacing: Theme.s, verticalSpacing: 7) {
-                meterRow("Out L", r.left, r.peakLeft)
-                meterRow("Out R", r.right, r.peakRight)
+                meterRow("Out L", r.left, r.peakLeft, help: "Left output level")
+                meterRow("Out R", r.right, r.peakRight, help: "Right output level")
                 GridRow {
                     Text("Mic").font(Theme.mono).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 2) {
@@ -26,6 +26,7 @@ struct LevelsCard: View {
                             NoiseMarker(at: Levels.unit(db: stats.roomDB))
                         }
                     }
+                    .hint(r.micMetering ? "Mic level, with the room noise marked" : "Mic level, live while an app uses the mic")
                 }
             }
             if r.micMetering {
@@ -52,6 +53,7 @@ struct LevelsCard: View {
             .padding(.top, Theme.xs)
             let cut = output.flatMap { $0.isInCallMode ? Levels.cutBand(outputRate: $0.sampleRate) : nil }
             Spectrum(bands: r.bands, cutBand: cut).frame(height: 44)
+                .hint(cut != nil ? "The red part is what a call-mode headset drops" : "Loudness from 50 Hz to 20 kHz")
             HStack {
                 Text("50 Hz")
                 Spacer()
@@ -60,6 +62,7 @@ struct LevelsCard: View {
                 Text("20 kHz")
             }
             .font(.system(size: 9)).foregroundStyle(.tertiary)
+            .hint(cut != nil ? "The red part is what a call-mode headset drops" : "Lowest and highest pitch shown")
 
             Text(Levels.summary(output: output, mic: r.micStats, micMetering: r.micMetering, outputBlocked: r.outputBlocked))
                 .font(Theme.small).foregroundStyle(.secondary)
@@ -71,10 +74,10 @@ struct LevelsCard: View {
         .card()
     }
 
-    private func meterRow(_ label: String, _ level: Float, _ peak: Float) -> some View {
+    private func meterRow(_ label: String, _ level: Float, _ peak: Float, help: String) -> some View {
         GridRow {
             Text(label).font(Theme.mono).foregroundStyle(.secondary)
-            SegmentMeter(level: level, peak: peak, dim: false)
+            SegmentMeter(level: level, peak: peak, dim: false).hint(help)
         }
     }
 }

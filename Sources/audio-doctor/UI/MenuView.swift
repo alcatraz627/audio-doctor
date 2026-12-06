@@ -8,12 +8,25 @@ struct MenuView: View {
     @ObservedObject var tester: AudioTester
     let levels: LevelMonitor
     let openDoctor: () -> Void
+    /// What the pointer is over, said in the foot line: this panel cannot show tooltips.
+    @State private var hint: String
+
+    init(model: DoctorModel, tester: AudioTester, levels: LevelMonitor, hint: String = "", openDoctor: @escaping () -> Void) {
+        self.model = model
+        self.tester = tester
+        self.levels = levels
+        self.openDoctor = openDoctor
+        _hint = State(initialValue: hint)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.s) {
             header.padding(.bottom, Theme.xs)
             if model.observeOnly {
                 Banner(symbol: "eye", text: "Observe-only: explains, never changes devices.", tint: .orange)
+            }
+            if model.readStuck {
+                Banner(symbol: "exclamationmark.triangle", text: DoctorModel.stuckReadAdvice, tint: .orange)
             }
             RouteGraph(snapshot: model.snapshot, settings: model.settings, compact: true)
                 .padding(.vertical, Theme.xs)
@@ -35,7 +48,7 @@ struct MenuView: View {
             StereoQuestion(model: model, tester: tester)
             TestProblem(tester: tester)
 
-            let shown = model.findings.filter { $0.severity >= .warn || $0.id == "callhold" || $0.id == "lost" }
+            let shown = model.findings.filter { $0.severity >= .warn || $0.id == "callhold" || $0.id == "lost" || $0.busy }
             if !shown.isEmpty {
                 VStack(alignment: .leading, spacing: Theme.m) {
                     ForEach(shown.prefix(2)) { f in
@@ -56,9 +69,11 @@ struct MenuView: View {
                     .transition(.opacity)
             }
             footer.padding(.top, Theme.xs)
+            hintLine
         }
         .padding(Theme.m)
         .frame(width: 340)
+        .environment(\.hintMedium, .line($hint))
         .animation(.easeOut(duration: 0.18), value: tester.mode)
         .animation(.easeOut(duration: 0.18), value: model.findings.map(\.id))
         .animation(.easeOut(duration: 0.18), value: model.toast)
@@ -70,10 +85,12 @@ struct MenuView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Audio Doctor").font(Theme.title(14))
                 HStack(spacing: 6) {
-                    HealthLine(findings: model.findings)
-                    if model.slowRead {
+                    // A read that outlasts half a second changes only the line that says when devices were read.
+                    if model.slowRead && !model.readStuck {
                         ProgressView().controlSize(.mini)
-                        Text("reading devices…").font(.system(size: 10)).foregroundStyle(.tertiary)
+                        Text("Reading devices").font(.system(size: 11)).foregroundStyle(.secondary)
+                    } else {
+                        HealthLine(findings: model.findings, checking: !model.hasRead)
                     }
                 }
             }
@@ -85,10 +102,30 @@ struct MenuView: View {
                     .disabled(model.observeOnly)
                 Text("Auto-heal").font(.system(size: 9)).foregroundStyle(.tertiary)
             }
-            .help(model.observeOnly ? "Observe-only mode: nothing changes this session"
-                  : model.settings.enabled ? "Auto-heal on: keeps devices on your preferred order"
-                  : "Auto-heal off: devices change only when you pick one")
+            .hint(model.observeOnly ? "Observe-only: nothing changes this session"
+                  : model.settings.enabled ? "Auto-heal on: devices follow your order"
+                  : "Auto-heal off: devices change only when you pick")
         }
+    }
+
+    /// The panel's tooltip line. With nothing under the pointer it says when the devices were read,
+    /// so the line is never empty and never stale.
+    private var hintLine: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { tl in
+            Text(hint.isEmpty ? restingHint(at: tl.date) : hint)
+                .font(.system(size: 11))
+                .foregroundStyle(hint.isEmpty ? .tertiary : .secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.xs)
+        }
+    }
+
+    private func restingHint(at now: Date) -> String {
+        if !model.hasRead || model.slowRead { return "Checking" }
+        let secs = Int(now.timeIntervalSince(model.snapshot.takenAt))
+        return secs < 5 ? "Checked just now" : secs < 60 ? "Checked \(secs) s ago" : "Checked \(secs / 60) min ago"
     }
 
     private var footer: some View {
@@ -96,9 +133,9 @@ struct MenuView: View {
             ChipButton(title: "Doctor", symbol: "stethoscope", tint: .primary) { openDoctor() }
             Spacer()
             ForEach(SystemLink.shortcuts) { link in
-                IconButton(symbol: link.symbol, help: link.title) { link.open() }
+                IconButton(symbol: link.symbol, label: link.title) { link.open() }
             }
-            IconButton(symbol: "power", help: "Quit Audio Doctor") { NSApp.terminate(nil) }
+            IconButton(symbol: "power", label: "Quit Audio Doctor") { NSApp.terminate(nil) }
         }
     }
 }
@@ -113,26 +150,31 @@ struct Banner: View {
         HStack(spacing: Theme.s) {
             Capsule().fill(tint).frame(width: 3, height: 16)
             Image(systemName: symbol).foregroundStyle(tint)
-            Text(text).foregroundStyle(.primary)
+            Text(text).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
         }
         .font(.system(size: 11, weight: .medium))
         .card(padding: Theme.s)
     }
 }
 
-/// "Healthy" / "2 issues" with a coloured dot, used in headers.
+/// "Healthy" / "2 issues" with a coloured dot, used in headers. Until the first read
+/// has landed it says "Checking", because no summary word is true yet.
 struct HealthLine: View {
     let findings: [Finding]
+    var checking = false
 
     var body: some View {
         let worst = Diagnosis.worst(findings)
         let issues = findings.filter { $0.severity >= .warn }.count
         HStack(spacing: 4) {
-            Circle().fill(worst.color).frame(width: 6, height: 6)
-            Text(issues == 0 ? (worst == .ok ? "Healthy" : "Working, see notes")
+            Circle().fill(checking ? Color.secondary.opacity(0.4) : worst.color).frame(width: 6, height: 6)
+            Text(checking ? "Checking"
+                 : issues == 0 ? (worst == .ok ? "Healthy" : "Working, see notes")
                  : issues == 1 ? "1 issue" : "\(issues) issues")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }
+        .hint(checking ? nil : findings.first(where: { $0.severity == worst && worst > .ok })?.title
+              ?? (worst == .ok ? "Audio looks healthy" : nil))
     }
 }
 
@@ -148,7 +190,8 @@ struct RouteRow: View {
         let inUse = current.map(isInUse) ?? false
         let callMode = current.map { $0.isInCallMode || ($0.direction == .input && $0.transport.isBluetooth && inUse) } ?? false
         HStack(alignment: .center, spacing: 8) {
-            Image(systemName: current?.symbol ?? (direction == .output ? "speaker.slash" : "mic.slash"))
+            Image(systemName: current?.symbol ?? (direction == .output ? (model.hasRead ? "speaker.slash" : "speaker")
+                                                  : (model.hasRead ? "mic.slash" : "mic")))
                 .font(.system(size: 13)).foregroundStyle(callMode ? Color.red : current == nil ? Color.secondary : Color.accentColor)
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
@@ -161,10 +204,10 @@ struct RouteRow: View {
                     DevicePopup.show(model: model, direction: direction)
                 } label: {
                     HStack(spacing: 4) {
-                        Text(current?.name ?? "None").font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                        Text(current?.name ?? (model.hasRead ? "None" : "Checking")).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
                         if model.overrides[direction] != nil {
                             Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(.orange)
-                                .help("Pinned by you. Use Back to automatic to undo.")
+                                .hint("Pinned by you (undo with Back to automatic)")
                         }
                         Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
                     }
@@ -172,7 +215,8 @@ struct RouteRow: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(model.observeOnly)
-                .help(model.observeOnly ? "Observe-only mode: picking is off" : "Choose a \(direction.rawValue) device")
+                .hint(model.observeOnly ? "Observe-only: picking is off"
+                      : "Choose \(direction == .output ? "an output" : "an input") device")
                 if let why = model.explanations[direction], !model.observeOnly {
                     Text(why).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -180,11 +224,13 @@ struct RouteRow: View {
             }
             Spacer(minLength: 4)
             VStack(spacing: 0) {
-                IconButton(symbol: "chevron.up", help: model.stepTarget(direction, down: false), size: 9) {
+                IconButton(symbol: "chevron.up", label: "Previous \(direction.rawValue) device",
+                           help: model.observeOnly ? Self.observeHint : model.stepTarget(direction, down: false), size: 9) {
                     model.step(direction, down: false)
                 }
                 .disabled(model.observeOnly || !model.canStep(direction, down: false))
-                IconButton(symbol: "chevron.down", help: model.stepTarget(direction, down: true), size: 9) {
+                IconButton(symbol: "chevron.down", label: "Next \(direction.rawValue) device",
+                           help: model.observeOnly ? Self.observeHint : model.stepTarget(direction, down: true), size: 9) {
                     model.step(direction, down: true)
                 }
                 .disabled(model.observeOnly || !model.canStep(direction, down: true))
@@ -192,6 +238,8 @@ struct RouteRow: View {
             testButton(current)
         }
     }
+
+    private static let observeHint = "Observe-only: nothing changes this session"
 
     private func isInUse(_ d: DeviceInfo) -> Bool {
         model.snapshot.clients.contains { c in
@@ -203,21 +251,33 @@ struct RouteRow: View {
     @ViewBuilder private func testButton(_ current: DeviceInfo?) -> some View {
         if direction == .output {
             let playing: Bool = { if case .tone = tester.mode { return true }; return false }()
+            let blocked = tester.isBusy && !playing || current == nil
             IconButton(symbol: playing ? "speaker.wave.3.fill" : "play.circle",
-                       help: "Play a lower note on the left, then a higher one on the right") {
+                       label: playing ? "Stop the stereo check" : "Play the stereo check",
+                       help: playing ? "Stop the sound"
+                           : current == nil ? "No output device to play on"
+                           : blocked ? "Waiting for the running test to finish"
+                           : "Play a low note left, then a high note right") {
                 playing ? tester.stop() : tester.stereoCheck()
             }
             .symbolEffect(.variableColor.iterative, isActive: playing)
-            .disabled(tester.isBusy && !playing || current == nil)
+            .disabled(blocked)
         } else {
             let on = tester.mode == .meter
+            let asking = tester.waitingForMic == .meter
             let headset = current?.transport.isBluetooth == true
+            let blocked = tester.isBusy && !on || current == nil
             IconButton(symbol: on ? "stop.circle.fill" : "mic.circle",
-                       help: headset ? "Show the mic level. Testing a headset mic puts the headset in call mode while it runs."
-                           : "Show the mic level") {
-                on ? tester.stop() : tester.startMeter()
+                       label: on ? "Stop the mic level" : "Show the mic level",
+                       help: asking ? "Waiting for microphone permission"
+                           : on ? "Stop the mic level"
+                           : current == nil ? "No mic to test"
+                           : blocked ? "Waiting for the running test to finish"
+                           : headset ? "Show the mic level (a headset mic enters call mode)" : "Show the mic level",
+                       busy: asking) {
+                if on { tester.stop() } else if !asking { tester.startMeter() }
             }
-            .disabled(tester.isBusy && !on || current == nil)
+            .disabled(blocked && !asking)
         }
     }
 }
@@ -268,6 +328,12 @@ struct TestProblem: View {
     @ObservedObject var tester: AudioTester
 
     var body: some View {
+        if let n = tester.notice, tester.problem == nil {
+            Label(n, systemImage: "info.circle")
+                .font(Theme.small).foregroundStyle(.secondary)
+                .padding(.horizontal, Theme.xs)
+                .transition(.opacity)
+        }
         if let p = tester.problem {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
@@ -305,24 +371,37 @@ struct OutputVolume: View {
 /// A small borderless symbol button with a hover highlight.
 struct IconButton: View {
     let symbol: String
-    let help: String
+    /// The accessible name, since an icon has no text of its own.
+    let label: String
+    /// The hint for the pointer resting here; also the reason when disabled. Defaults to the label.
+    var help: String?
     var size: CGFloat = 12
+    /// Swap the icon for a small spinner while the control waits on something.
+    var busy = false
     let action: () -> Void
     @State private var hover = false
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size, weight: .medium))
-                .frame(width: size + 12, height: size + 10)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(hover && enabled ? 0.18 : 0)))
-                .contentShape(Rectangle())
+            Group {
+                if busy {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: symbol).font(.system(size: size, weight: .medium))
+                }
+            }
+            .frame(width: size + 12, height: size + 10)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(hover && enabled ? 0.18 : 0)))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(!enabled ? Color.secondary.opacity(0.35) : hover ? Color.primary : Color.secondary)
         .onHover { hover = $0 }
-        .help(help)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isButton)
+        .hint(help ?? label)
     }
 }
 
@@ -343,6 +422,7 @@ struct VolumeSlider: View {
                 .font(.system(size: 10).monospacedDigit()).foregroundStyle(muted ? Color.orange : Color.secondary)
                 .frame(width: 38, alignment: .trailing)
         }
+        .hint(!enabled ? "Observe-only: nothing changes this session" : muted ? "Output is muted" : "Output volume")
     }
 }
 

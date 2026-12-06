@@ -1,5 +1,52 @@
 import SwiftUI
 
+/// Where a control's one-line hint goes. An ordinary window shows it as a tooltip.
+/// The click panel never shows tooltips (it is a non-activating panel), so it says
+/// the hint in its own foot line. The hover card ignores the mouse and has neither.
+enum HintMedium {
+    case tooltip
+    case line(Binding<String>)
+    case none
+}
+
+private struct HintMediumKey: EnvironmentKey {
+    static let defaultValue = HintMedium.tooltip
+}
+
+extension EnvironmentValues {
+    var hintMedium: HintMedium {
+        get { self[HintMediumKey.self] }
+        set { self[HintMediumKey.self] = newValue }
+    }
+}
+
+private struct Hinted: ViewModifier {
+    let text: String?
+    @Environment(\.hintMedium) private var medium
+
+    func body(content: Content) -> some View {
+        if let text, !text.isEmpty {
+            switch medium {
+            case .tooltip:
+                content.help(text)
+            case .line(let hint):
+                content.onHover { inside in
+                    if inside { hint.wrappedValue = text } else if hint.wrappedValue == text { hint.wrappedValue = "" }
+                }
+            case .none:
+                content
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Says `text` when the pointer rests here: a tooltip in a window, the foot line in the panel.
+    func hint(_ text: String?) -> some View { modifier(Hinted(text: text)) }
+}
+
 extension Severity {
     var color: Color {
         switch self {
@@ -43,13 +90,12 @@ struct FormatBadge: View {
 
     private var look: (text: String, color: Color, help: String) {
         if device.isInCallMode {
-            return ("CALL MODE · \(device.formatLabel)", .red,
-                    "This headset is in low-quality call mode in both directions, because its mic is open.")
+            return ("CALL MODE · \(device.formatLabel)", .red, "Call mode: low quality both ways while its mic is open")
         }
         if device.direction == .input, device.transport.isBluetooth {
             return inUse
-                ? ("CALL MODE · \(device.formatLabel)", .red, "Recording from this headset mic forces call mode.")
-                : ("headset mic · call quality", .orange, "Using this mic will drop its headset into call mode.")
+                ? ("CALL MODE · \(device.formatLabel)", .red, "Recording from this mic forces call mode")
+                : ("headset mic · call quality", .orange, "Using this mic puts its headset in call mode")
         }
         return (device.formatLabel, .secondary, "\(device.transport.label), \(device.formatLabel)")
     }
@@ -64,7 +110,7 @@ struct FormatBadge: View {
             .padding(.vertical, 1)
             .background(Capsule().fill(l.color.opacity(l.color == .secondary ? 0.12 : 0.18)))
             .foregroundStyle(l.color)
-            .help(l.help)
+            .hint(l.help)
     }
 }
 
@@ -78,10 +124,14 @@ struct FindingRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: Theme.s) {
             Capsule().fill(finding.severity.color).frame(width: 3).padding(.vertical, 1)
-            Image(systemName: finding.severity.symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(finding.severity.color)
-                .frame(width: 16)
+            if finding.busy {
+                ProgressView().controlSize(.small).frame(width: 16)
+            } else {
+                Image(systemName: finding.severity.symbol)
+                    .font(.system(size: 13))
+                    .foregroundStyle(finding.severity.color)
+                    .frame(width: 16)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(finding.title).font(Theme.title(12))
                     .fixedSize(horizontal: false, vertical: true)
@@ -124,6 +174,6 @@ struct ActionButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help(action.help ?? action.label)
+        .hint(action.help)
     }
 }

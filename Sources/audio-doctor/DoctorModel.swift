@@ -86,6 +86,8 @@ final class DoctorModel: ObservableObject {
     @Published private(set) var toast: String?
     /// True while a hardware read is taking unusually long.
     @Published private(set) var slowRead = false
+    /// True once a read has run for 10 s with no answer, so the screens can say what to do.
+    @Published private(set) var readStuck = false
     @Published var settings: DoctorSettings {
         didSet {
             guard settings != oldValue else { return }
@@ -132,6 +134,8 @@ final class DoctorModel: ObservableObject {
     private var gaveUp: [String: (device: DeviceInfo, until: Date)] = [:]
     private var lostAfterRestore: (name: String, address: String?)?
     private var restoringDevices: [String: DeviceInfo] = [:]
+    private var restoreProgress: [String: String] = [:]
+    private var lostProgress: String?
 
     private var testActive = false
     private var suppressRestoreUntil = Date.distantPast
@@ -155,6 +159,22 @@ final class DoctorModel: ObservableObject {
     }
 
     var isHealing: Bool { settings.enabled && !observeOnly }
+
+    /// False until the first read of the devices has landed, so screens say "Checking" and not "None".
+    var hasRead: Bool { snapshot.takenAt != .distantPast }
+
+    /// Set by `--capture` so the read-wait flags stay as posed and no poll resets them.
+    private var posed = false
+
+    /// For `--capture` renders only: show the screens as they look during a slow or stuck read.
+    func poseForCapture(slowRead: Bool, readStuck: Bool) {
+        posed = true
+        self.slowRead = slowRead
+        self.readStuck = readStuck
+    }
+
+    /// What to do when a read never returns.
+    static let stuckReadAdvice = "Can't read audio devices. Reconnect any USB or Bluetooth device that just changed, then quit and reopen Audio Doctor"
 
     func start() {
         guard !started else { return }
@@ -207,12 +227,14 @@ final class DoctorModel: ObservableObject {
     /// Read the hardware on a background queue, then apply on the main thread.
     /// Overlapping requests collapse into one follow-up read.
     func refresh() {
-        guard !asleep else { return }
+        guard !asleep, !posed else { return }
         if reading { readAgain = true; return }
         reading = true
         let started = Date()
         let slowCheck = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.slowRead = true } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: slowCheck)
+        let stuckCheck = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.readStuck = true } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: stuckCheck)
         let audio = self.audio
         readQueue.async { [weak self] in
             let snap = audio.snapshot()
@@ -220,7 +242,9 @@ final class DoctorModel: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     slowCheck.cancel()
+                    stuckCheck.cancel()
                     self.slowRead = false
+                    self.readStuck = false
                     if Date().timeIntervalSince(started) > 2 {
                         self.note(.warning, "Reading audio devices took \(Int(Date().timeIntervalSince(started))) s; a device may be misbehaving")
                     }
@@ -564,6 +588,8 @@ final class DoctorModel: ObservableObject {
         s.inputVolume = inp.flatMap { audio.volume($0) }
         s.refused = refusals.mapValues(\.fallback)
         s.restoring = restoring
+        s.restoreProgress = restoreProgress
+        s.lostProgress = lostProgress
         s.lostAfterRestore = lostAfterRestore
         s.gaveUpOn = gaveUp.values.map(\.device)
         s.heldForCall = heldForCall
@@ -815,6 +841,7 @@ final class DoctorModel: ObservableObject {
         restoreAttempts[dev.id, default: []].append(Date())
         restoringDevices[dev.id] = dev
         restoring.insert(dev.id)
+        restoreProgress[dev.id] = "Disconnecting"
         updateFindings(now: Date())
         // Re-read the world right before disconnecting: if anything started
         // recording, or the headset is no longer the output, back off.
@@ -824,10 +851,18 @@ final class DoctorModel: ObservableObject {
             guard let out = snap.current(.output), out.id == dev.id else { return false }
             return automatic ? !snap.anyoneRecording : snap.recorders(onHardwareOf: out).isEmpty
         }
-        Bluetooth.reconnect(name: dev.name, address: dev.bluetoothAddress, disconnectFirst: true, stillSafe: stillSafe) { [weak self] result in
+        let tries = Bluetooth.attempts
+        let onAttempt: @MainActor (Int) -> Void = { [weak self] n in
+            self?.restoreProgress[dev.id] = "Try \(n) of \(tries)"
+            self?.updateFindings(now: Date())
+        }
+        Bluetooth.reconnect(name: dev.name, address: dev.bluetoothAddress, disconnectFirst: true, stillSafe: stillSafe,
+                            onAttempt: onAttempt) { [weak self] result in
             guard let self else { return }
             switch result {
             case .reconnected:
+                self.restoreProgress[dev.id] = "Checking that stereo came back"
+                self.updateFindings(now: Date())
                 self.note(.healed, "Reconnected \(dev.name); checking that stereo came back")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                     MainActor.assumeIsolated { self?.verifyRestore(dev) }
@@ -839,10 +874,13 @@ final class DoctorModel: ObservableObject {
             case .cancelled:
                 self.finishRestore(dev)
                 self.note(.info, "Skipped reconnecting \(dev.name): something started using it")
+                self.showToast("Skipped reconnecting \(dev.name): something started using it")
             case .notIdentified:
                 self.finishRestore(dev)
-                self.note(.warning, Bluetooth.accessDenied ? "Couldn't reconnect \(dev.name): no Bluetooth access"
-                          : "Couldn't tell which paired device is \(dev.name), so left it alone")
+                let why = Bluetooth.accessDenied ? "Couldn't reconnect \(dev.name): no Bluetooth access"
+                    : "Couldn't tell which paired device is \(dev.name), so left it alone"
+                self.note(.warning, why)
+                self.showToast(why)
             }
             self.refresh()
         }
@@ -872,13 +910,22 @@ final class DoctorModel: ObservableObject {
     private func finishRestore(_ dev: DeviceInfo) {
         restoringDevices[dev.id] = nil
         restoring.remove(dev.id)
+        restoreProgress[dev.id] = nil
     }
 
     private func reconnectLost(name: String, address: String?) {
-        guard allowChange("reconnect \(name)") else { return }
-        showToast("Reconnecting \(name)…")
-        Bluetooth.reconnect(name: name, address: address, disconnectFirst: false, stillSafe: { true }) { [weak self] result in
+        guard lostProgress == nil, allowChange("reconnect \(name)") else { return }
+        lostProgress = "Starting"
+        updateFindings(now: Date())
+        let tries = Bluetooth.attempts
+        let onAttempt: @MainActor (Int) -> Void = { [weak self] n in
+            self?.lostProgress = "Try \(n) of \(tries)"
+            self?.updateFindings(now: Date())
+        }
+        Bluetooth.reconnect(name: name, address: address, disconnectFirst: false, stillSafe: { true },
+                            onAttempt: onAttempt) { [weak self] result in
             guard let self else { return }
+            self.lostProgress = nil
             if result == .reconnected {
                 self.note(.healed, "Reconnected \(name)")
             } else {

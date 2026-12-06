@@ -11,9 +11,17 @@ struct HoverCard: View {
         let input = model.snapshot.current(.input)
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                HealthLine(findings: model.findings)
+                if model.slowRead && !model.readStuck {
+                    ProgressView().controlSize(.mini)
+                    Text("Reading devices").font(.system(size: 11)).foregroundStyle(.secondary)
+                } else {
+                    HealthLine(findings: model.findings, checking: !model.hasRead)
+                }
                 Spacer()
                 modeLabel
+            }
+            if model.readStuck {
+                Banner(symbol: "exclamationmark.triangle", text: DoctorModel.stuckReadAdvice, tint: .orange)
             }
             if let top = model.findings.first(where: { $0.severity >= .warn }) {
                 Text(top.title).font(.system(size: 11, weight: .medium)).foregroundStyle(top.severity.color).lineLimit(2)
@@ -23,13 +31,13 @@ struct HoverCard: View {
                 .padding(.vertical, Theme.xs)
 
             HStack(alignment: .top, spacing: 8) {
-                StatTile(title: "Output", value: out?.name ?? "None",
-                         detail: out.map { "\($0.formatLabel) · \($0.transport.label)" } ?? "Nothing selected",
+                StatTile(title: "Output", value: out?.name ?? (model.hasRead ? "None" : "Checking"),
+                         detail: out.map { "\($0.formatLabel) · \($0.transport.label)" } ?? (model.hasRead ? "Nothing selected" : ""),
                          gauge: model.outputVolumeSettable ? model.outputVolume : nil, muted: model.outputMuted,
-                         alert: out?.isInCallMode == true || out == nil)
-                StatTile(title: "Mic", value: input?.name ?? "None",
-                         detail: input.map { "\($0.formatLabel) · \($0.transport.label)" } ?? "Nothing selected",
-                         gauge: nil, muted: false, alert: input == nil)
+                         alert: out?.isInCallMode == true || (out == nil && model.hasRead))
+                StatTile(title: "Mic", value: input?.name ?? (model.hasRead ? "None" : "Checking"),
+                         detail: input.map { "\($0.formatLabel) · \($0.transport.label)" } ?? (model.hasRead ? "Nothing selected" : ""),
+                         gauge: nil, muted: false, alert: input == nil && model.hasRead)
             }
 
             VStack(alignment: .leading, spacing: 3) {
@@ -44,11 +52,13 @@ struct HoverCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(RouteStory.lastMinutes(model.history, minutes: 5))
                     .font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Text(lastHealText).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                Text(lastHealText).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(12)
         .frame(width: 320)
+        // The card ignores the mouse, so it can show no tooltip and no hint line.
+        .environment(\.hintMedium, .none)
         .background(VisualEffect(material: .toolTip, cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke))
     }
@@ -78,16 +88,23 @@ struct HoverCard: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(label.uppercased()).font(.system(size: 8.5, weight: .semibold)).foregroundStyle(.tertiary)
                 .frame(width: 62, alignment: .leading)
-            Text(names.isEmpty ? "nothing" : names.joined(separator: ", "))
-                .font(.system(size: 11)).foregroundStyle(names.isEmpty ? .tertiary : .primary).lineLimit(1)
+            Text(names.isEmpty ? (model.hasRead ? "nothing" : "checking") : names.joined(separator: ", "))
+                .font(.system(size: 11)).foregroundStyle(names.isEmpty ? .tertiary : .primary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
+
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
 
     private var lastHealText: String {
         guard let h = model.lastHeal else { return "No automatic fixes since Audio Doctor started." }
         let ago = Int(Date().timeIntervalSince(h.at))
         let when = ago < 60 ? "\(ago) s ago" : ago < 3600 ? "\(ago / 60) min ago" : "\(ago / 3600) h ago"
-        return "Last fix \(when): \(h.text)"
+        return "Last fix \(when) (\(Self.clock.string(from: h.at))): \(h.text)"
     }
 }
 
@@ -105,7 +122,8 @@ struct StatTile: View {
             Text(title.uppercased()).font(.system(size: 8.5, weight: .semibold)).foregroundStyle(.tertiary)
             Text(value).font(.system(size: 12, weight: .semibold)).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(detail).font(.system(size: 9.5)).foregroundStyle(alert ? Color.red : Color.secondary).lineLimit(1)
+            Text(detail).font(.system(size: 9.5)).foregroundStyle(alert ? Color.red : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if let gauge {
                 HStack(spacing: 4) {
                     GeometryReader { geo in

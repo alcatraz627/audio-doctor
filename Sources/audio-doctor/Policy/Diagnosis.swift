@@ -41,10 +41,10 @@ enum FixAction: Equatable {
     /// Extra words on hover, for actions with a side effect worth knowing.
     var help: String? {
         switch self {
-        case .restoreStereo: return "Disconnects and reconnects the headset. Audio drops for about 2 seconds."
-        case .keepCurrent: return "Pin the device it keeps switching to, and stop correcting."
-        case .holdHealing: return "Stop correcting this direction until you press Resume."
-        case .moveMicOff: return "Switch the system mic to another one so the headset can stay in stereo."
+        case .restoreStereo: return "Reconnects the headset; audio drops about 2 s"
+        case .keepCurrent: return "Pin the device it keeps switching to"
+        case .holdHealing: return "Stop correcting until you press Resume"
+        case .moveMicOff: return "Switch to another mic to keep the headset in stereo"
         default: return nil
         }
     }
@@ -62,6 +62,8 @@ struct Finding: Identifiable, Equatable {
     let title: String
     let detail: String
     var actions: [FixAction] = []
+    /// Something is in progress: the row shows a spinner where its icon goes.
+    var busy = false
 }
 
 /// What the app knows beyond the raw snapshot, needed to explain things.
@@ -84,6 +86,10 @@ struct DoctorState {
     /// Devices macOS refused to switch to, by id, with the fallback in use.
     var refused: [String: String] = [:]
     var restoring: Set<String> = []
+    /// Where each reconnect in `restoring` has got to, by device id ("Try 2 of 3").
+    var restoreProgress: [String: String] = [:]
+    /// Where a reconnect of the lost headset has got to; nil when none is running.
+    var lostProgress: String?
     /// A headset disconnected to restore stereo that hasn't come back.
     var lostAfterRestore: (name: String, address: String?)?
     /// Headsets whose auto-reconnect was given up on.
@@ -137,7 +143,10 @@ enum Diagnosis {
                                actions: [.openLink(.sound)]))
         }
 
-        if let lost = state.lostAfterRestore {
+        if let lost = state.lostAfterRestore, let step = state.lostProgress {
+            out.append(Finding(id: "lost", severity: .info, title: "Reconnecting \(lost.name)",
+                               detail: "\(step). It can take up to 50 s.", busy: true))
+        } else if let lost = state.lostAfterRestore {
             out.append(Finding(id: "lost", severity: .bad, title: "\(lost.name) didn't come back",
                                detail: "It was disconnected to restore stereo and hasn't reconnected yet.",
                                actions: [.reconnectPaired(name: lost.name, address: lost.address), .openLink(.bluetooth)]))
@@ -232,8 +241,9 @@ enum Diagnosis {
         let title = "\(o.name) is in call mode (\(o.formatLabel))"
         let explain = "Bluetooth headsets drop to low-quality mono in both directions while their mic is open."
         if state.restoring.contains(o.id) {
-            return Finding(id: "callmode", severity: .info, title: "Reconnecting \(o.name)…",
-                           detail: "Audio drops for a couple of seconds while it reconnects in stereo.")
+            let step = state.restoreProgress[o.id] ?? "Disconnecting"
+            return Finding(id: "callmode", severity: .info, title: "Reconnecting \(o.name)",
+                           detail: "\(step). Audio drops while it reconnects, and it can take up to a minute.", busy: true)
         }
         let recorders = snap.recorders(onHardwareOf: o).filter { !$0.isSelf }
         if !recorders.isEmpty {

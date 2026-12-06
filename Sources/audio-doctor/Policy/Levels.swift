@@ -91,7 +91,7 @@ enum Levels {
         if let mic {
             parts.append("Your voice is \(Int(mic.clearance.rounded())) dB above the room.")
         } else if micMetering {
-            parts.append("Measuring your mic…")
+            parts.append("Measuring your mic")
         } else {
             parts.append("The mic meter starts when an app uses the mic.")
         }

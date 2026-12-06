@@ -30,6 +30,17 @@ final class AudioTester: ObservableObject {
     @Published private(set) var stereoFailed = false
     /// Names the devices the running test actually opened.
     @Published private(set) var testedDevice: String?
+    /// A mic test is waiting for the person to answer the microphone permission dialog.
+    @Published private(set) var waitingForMic: MicRequest?
+    /// When the running step of a test ends, for the countdown.
+    @Published private(set) var phaseEnds: Date?
+    /// A plain line about a test that ended by itself, such as the level test timing out.
+    @Published private(set) var notice: String?
+
+    /// The Left to Right check is running, so the chip for it can say so.
+    @Published private(set) var checkingStereo = false
+
+    enum MicRequest { case meter, echo }
 
     /// Told when a test starts and stops, so the healer can hold still meanwhile.
     var onActiveChange: ((Bool) -> Void)?
@@ -39,10 +50,13 @@ final class AudioTester: ObservableObject {
     private var recorded: [AVAudioPCMBuffer] = []
     private var stopWork: DispatchWorkItem?
     private var problemWork: DispatchWorkItem?
+    private var noticeWork: DispatchWorkItem?
     private var configObserver: NSObjectProtocol?
     private var heardSignal = false
 
     static let echoSeconds: Double = 4
+    /// The level test stops itself after this long.
+    static let meterSeconds: Double = 20
 
     var isBusy: Bool { mode != .idle }
 
@@ -52,6 +66,7 @@ final class AudioTester: ObservableObject {
     func stereoCheck() {
         askStereo = false
         stereoFailed = false
+        checkingStereo = true
         playTone(.left) { [weak self] in
             self?.playTone(.right) { [weak self] in
                 self?.finish()
@@ -119,17 +134,20 @@ final class AudioTester: ObservableObject {
 
     /// Show the mic level live until stopped (or 20 s, whichever is first).
     func startMeter() {
-        withMicAccess { [weak self] in
+        withMicAccess(.meter) { [weak self] in
             guard let self, self.startInput(record: false) else { return }
             self.mode = .meter
-            self.schedule(after: 20) { [weak self] in self?.finish() }
+            self.schedule(after: Self.meterSeconds) { [weak self] in
+                self?.finish()
+                self?.say("Level test ended after \(Int(Self.meterSeconds)) seconds")
+            }
             self.watchForSilence()
         }
     }
 
     /// Record a few seconds, then play them back through the output.
     func echoTest() {
-        withMicAccess { [weak self] in
+        withMicAccess(.echo) { [weak self] in
             guard let self, self.startInput(record: true) else { return }
             self.mode = .recording
             self.schedule(after: Self.echoSeconds) { [weak self] in self?.playBack() }
@@ -141,13 +159,15 @@ final class AudioTester: ObservableObject {
 
     /// Check microphone permission first, asking once if it was never asked,
     /// so a refusal reads as "not allowed" and not as a dead mic.
-    private func withMicAccess(_ run: @escaping @MainActor () -> Void) {
+    private func withMicAccess(_ request: MicRequest, _ run: @escaping @MainActor () -> Void) {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             run()
         case .notDetermined:
+            waitingForMic = request
             AVCaptureDevice.requestAccess(for: .audio) { granted in
                 Task { @MainActor [weak self] in
+                    self?.waitingForMic = nil
                     if granted { run() } else { self?.denyMic() }
                 }
             }
@@ -163,6 +183,7 @@ final class AudioTester: ObservableObject {
     private func startInput(record: Bool) -> Bool {
         teardown()
         problem = nil
+        notice = nil
         recorded = []
         heardSignal = false
         let engine = AVAudioEngine()
@@ -246,6 +267,7 @@ final class AudioTester: ObservableObject {
 
     private func schedule(after seconds: Double, _ work: @escaping @MainActor () -> Void) {
         stopWork?.cancel()
+        phaseEnds = Date().addingTimeInterval(seconds)
         let item = DispatchWorkItem { MainActor.assumeIsolated { work() } }
         stopWork = item
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
@@ -258,7 +280,18 @@ final class AudioTester: ObservableObject {
         mode = .idle
         level = 0
         peak = 0
+        phaseEnds = nil
+        checkingStereo = false
         onActiveChange?(false)
+    }
+
+    /// Say something short about a test that ended on its own, then clear it.
+    private func say(_ text: String) {
+        notice = text
+        noticeWork?.cancel()
+        let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.notice = nil } }
+        noticeWork = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: item)
     }
 
     private func teardown() {
@@ -281,6 +314,8 @@ final class AudioTester: ObservableObject {
         mode = .idle
         level = 0
         peak = 0
+        phaseEnds = nil
+        checkingStereo = false
         onActiveChange?(false)
         problem = p
         problemWork?.cancel()
@@ -290,6 +325,16 @@ final class AudioTester: ObservableObject {
     }
 
     func dismissProblem() { problem = nil }
+
+    /// For `--capture` renders only: show a test in a state that is hard to hold still for a screenshot.
+    func poseForCapture(mode: Mode = .idle, waitingForMic: MicRequest? = nil, secondsLeft: Double? = nil,
+                        checkingStereo: Bool = false, notice: String? = nil) {
+        self.mode = mode
+        self.waitingForMic = waitingForMic
+        phaseEnds = secondsLeft.map { Date().addingTimeInterval($0) }
+        self.checkingStereo = checkingStereo
+        self.notice = notice
+    }
 
     nonisolated private static func rms(_ buffer: AVAudioPCMBuffer) -> Float {
         guard let data = buffer.floatChannelData, buffer.frameLength > 0 else { return 0 }

@@ -121,7 +121,7 @@ enum Healer {
             return current == nil ? "Nothing connected for \(d.rawValue)."
                 : "Nothing on your list is connected, so it's left as is."
         }
-        guard current?.id == top.id else { return "Switching to \(top.name)…" }
+        guard current?.id == top.id else { return "Switching to \(top.name)" }
 
         // Anything listed above the winner gets one short reason.
         let live = devices.filter { $0.direction == d }

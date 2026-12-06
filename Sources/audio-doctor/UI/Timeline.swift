@@ -39,6 +39,7 @@ struct ActivityTimeline: View {
                         ForEach(lanes) { l in
                             Text(l.label).font(.system(size: compact ? 8.5 : 10.5)).foregroundStyle(.secondary)
                                 .lineLimit(1).frame(width: labelW, height: laneH, alignment: .trailing)
+                                .hint(l.label)
                         }
                     }
                     GeometryReader { geo in
@@ -118,6 +119,7 @@ struct ActivityTimeline: View {
                             case .ended: hoverX = nil
                             }
                         }
+                        .hint("Striped bars are call mode")
                         .onAppear { trackW = w }
                         .onChange(of: w) { _, new in trackW = new }
                     }
@@ -193,15 +195,23 @@ struct ActivityTimeline: View {
 
     private func describe(at t: Date, now: Date) -> String {
         let ago = Int(now.timeIntervalSince(t))
-        let when = ago < 5 ? "now" : ago < 60 ? "\(ago)s ago" : "\(ago / 60)m \(ago % 60)s ago"
+        let rel = ago < 5 ? "now" : ago < 60 ? "\(ago)s ago" : "\(ago / 60)m \(ago % 60)s ago"
+        let when = ago < 5 ? rel : "\(Self.clockSeconds.string(from: t)) (\(rel))"
         guard let s = history.last(where: { $0.at <= t }) else { return "\(when): no data, Audio Doctor wasn't running" }
         if s.gap { return "\(when): the Mac was asleep" }
-        var parts = ["\(when): \(s.output?.name ?? "no output")\(s.output.map { " (\($0.formatLabel))" } ?? "")",
+        let callMode = (s.output?.isInCallMode ?? false) ? " in call mode" : ""
+        var parts = ["\(when): \(s.output?.name ?? "no output")\(s.output.map { " (\($0.formatLabel))" } ?? "")\(callMode)",
                      "mic \(s.input?.name ?? "none")"]
         if !s.playing.isEmpty { parts.append("playing: \(s.playing.joined(separator: ", "))") }
         if !s.recording.isEmpty { parts.append("recording: \(s.recording.joined(separator: ", "))") }
         return parts.joined(separator: " · ")
     }
+
+    static let clockSeconds: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
 
     static let clock: DateFormatter = {
         let f = DateFormatter()

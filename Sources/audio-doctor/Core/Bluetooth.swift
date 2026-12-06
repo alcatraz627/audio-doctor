@@ -52,6 +52,7 @@ enum Bluetooth {
     /// times, so nothing blocks and a busy headset gets a second chance.
     static func reconnect(name: String, address: String?, disconnectFirst: Bool,
                           stillSafe: @escaping @MainActor () -> Bool,
+                          onAttempt: @escaping @MainActor (Int) -> Void = { _ in },
                           completion: @escaping @MainActor (ReconnectResult) -> Void) {
         guard let bt = paired(name: name, address: address) else {
             completion(.notIdentified)
@@ -62,16 +63,23 @@ enum Bluetooth {
             return
         }
         if disconnectFirst, bt.isConnected() { bt.closeConnection() }
-        attempt(bt, remaining: 3, delay: disconnectFirst ? 2 : 0, completion: completion)
+        attempt(bt, remaining: attempts, delay: disconnectFirst ? 2 : 0, onAttempt: onAttempt, completion: completion)
     }
 
+    /// How many times a reconnect tries before giving up.
+    static let attempts = 3
+
     private static func attempt(_ bt: IOBluetoothDevice, remaining: Int, delay: TimeInterval,
+                                onAttempt: @escaping @MainActor (Int) -> Void,
                                 completion: @escaping @MainActor (ReconnectResult) -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             MainActor.assumeIsolated {
+                onAttempt(attempts - remaining + 1)
                 let waiter = ConnectWaiter { ok in
                     if ok { completion(.reconnected) }
-                    else if remaining > 1 { attempt(bt, remaining: remaining - 1, delay: 2, completion: completion) }
+                    else if remaining > 1 {
+                        attempt(bt, remaining: remaining - 1, delay: 2, onAttempt: onAttempt, completion: completion)
+                    }
                     else { completion(.failed) }
                 }
                 waiter.start(bt)

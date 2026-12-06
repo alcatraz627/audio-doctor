@@ -47,26 +47,42 @@ struct FlowLayout: Layout {
 }
 
 /// A rounded, compact button used for quick actions and system shortcuts.
+/// While `busy` its icon becomes a small spinner, so the chip that is running says so.
 struct ChipButton: View {
     let title: String
     let symbol: String
     var tint: Color = .secondary
+    /// The hint for the pointer resting here; also the reason when the chip is disabled.
+    var help: String?
+    var busy = false
     let action: () -> Void
     @State private var hover = false
 
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 11, weight: .medium))
-                .padding(.horizontal, 9).padding(.vertical, 5)
-                .background(Capsule().fill(Color.secondary.opacity(hover ? 0.2 : 0.1)))
-                .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.15)))
-                .foregroundStyle(hover ? Color.primary : tint)
-                .contentShape(Capsule())
+            HStack(spacing: 5) {
+                if busy {
+                    ProgressView().controlSize(.mini).frame(width: 12, height: 12)
+                } else {
+                    Image(systemName: symbol)
+                }
+                Text(title)
+            }
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(Capsule().fill(Color.secondary.opacity(hover ? 0.2 : 0.1)))
+            .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.15)))
+            .foregroundStyle(hover ? Color.primary : tint)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        // A plain-styled button does not pass its label on to VoiceOver by itself.
+        // A plain-styled button with a custom label can show VoiceOver a group and no name,
+        // so the chip is one leaf element that is a button and carries its title.
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("chip-" + symbol)
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+        .hint(help)
     }
 }
