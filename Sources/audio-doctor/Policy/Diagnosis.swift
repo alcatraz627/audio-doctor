@@ -124,7 +124,7 @@ enum Diagnosis {
         }
         if !snap.clientsAvailable {
             out.append(Finding(id: "noclients", severity: .warn, title: "Can't see which apps use audio",
-                               detail: "macOS isn't reporting apps, so automatic reconnects are off and the flow picture may look idle."))
+                               detail: "Automatic reconnects are off, and the flow view may look idle."))
         }
         if state.bluetoothDenied {
             out.append(Finding(id: "btdenied", severity: .warn, title: "No Bluetooth access",
@@ -161,7 +161,7 @@ enum Diagnosis {
         }
         for dev in state.gaveUpOn {
             out.append(Finding(id: "gaveup-\(dev.id)", severity: .warn, title: "Reconnecting didn't fix \(dev.name)",
-                               detail: "It stayed in call mode after reconnecting, so automatic reconnects are paused for it for an hour. Another device, like your phone, may have it in a call.",
+                               detail: "Still in call mode. Reconnects are paused for an hour.\nAnother device, such as your phone, may have it in a call.",
                                actions: [.restoreStereo(dev), .openLink(.bluetooth)]))
         }
 
@@ -174,10 +174,10 @@ enum Diagnosis {
                 continue
             }
             let target = p.keptSwitchingTo.map { " to \($0)" } ?? ""
-            let apps = p.activeApps.isEmpty ? "" : " Apps using audio then: \(p.activeApps.joined(separator: ", "))."
+            let apps = p.activeApps.isEmpty ? "" : "\nApps using audio: \(p.activeApps.joined(separator: ", "))."
             out.append(Finding(id: "paused-\(d.rawValue)", severity: .warn,
-                               title: "Stopped fighting over the \(d.rawValue)",
-                               detail: "Something kept switching it back\(target).\(apps) Pausing \(duration(p.remaining)) instead of flip-flopping.",
+                               title: "Auto-heal paused for \(d.rawValue)",
+                               detail: "Something kept switching it back\(target). Paused for \(duration(p.remaining)).\(apps)",
                                actions: [.keepCurrent(d), .holdHealing(d), .resumeHealing(d)]))
         }
 
@@ -238,8 +238,8 @@ enum Diagnosis {
     /// The headset is in call mode: say why as precisely as the evidence
     /// allows, and offer only actions that are safe for that cause.
     private static func callModeFinding(_ o: DeviceInfo, input: DeviceInfo?, snap: AudioSnapshot, state: DoctorState) -> Finding {
-        let title = "\(o.name) is in call mode (\(o.formatLabel))"
-        let explain = "Bluetooth headsets drop to low-quality mono in both directions while their mic is open."
+        let title = "\(o.name) is in call mode"
+        let explain = "Headsets drop to low-quality mono (\(o.formatLabel)) while their mic is open."
         if state.restoring.contains(o.id) {
             let step = state.restoreProgress[o.id] ?? "Disconnecting"
             return Finding(id: "callmode", severity: .info, title: "Reconnecting \(o.name)",
@@ -250,7 +250,7 @@ enum Diagnosis {
             let names = list(recorders.map(\.name))
             if let i = input, i.isSameHardware(as: o) {
                 return Finding(id: "callmode", severity: .bad, title: title,
-                               detail: "\(explain) \(names) \(recorders.count == 1 ? "is" : "are") recording from it because it's the system mic.",
+                               detail: "\(explain)\n\(names) \(recorders.count == 1 ? "is" : "are") recording from it as the system mic.",
                                actions: [.moveMicOff(i)])
             }
             // The app picked the headset mic itself; only the app can let go.
@@ -258,16 +258,16 @@ enum Diagnosis {
             var actions: [FixAction] = []
             if let b = app.bundleID { actions.append(.openApp(bundleID: b, name: app.name)) }
             return Finding(id: "callmode", severity: .bad, title: title,
-                           detail: "\(explain) \(names) chose this mic in its own settings. Change the microphone there to another mic; Audio Doctor can't move an app that picked one itself.",
+                           detail: "\(explain)\n\(names) chose this mic. Change the microphone in that app.",
                            actions: actions)
         }
         if snap.headsetMicOpen(o) || snap.virtualInputRunning || !snap.clientsAvailable {
             return Finding(id: "callmode", severity: .bad, title: title,
-                           detail: "\(explain) Something is recording that Audio Doctor can't name, often Zoom or Teams through their own audio device. It won't reconnect while that's going on.",
+                           detail: "\(explain)\nSomething unnamed is recording, often Zoom or Teams. No reconnect until it stops.",
                            actions: input.map { $0.isSameHardware(as: o) } == true ? [.moveMicOff(input!)] : [.openLink(.sound)])
         }
         return Finding(id: "callmode", severity: .bad, title: title,
-                       detail: "\(explain) Nothing on this Mac is recording, so it's either stuck, or another device such as your phone has it in a call.",
+                       detail: "\(explain)\nNothing on this Mac is recording. It may be stuck, or in a call on another device.",
                        actions: [.restoreStereo(o)])
     }
 
