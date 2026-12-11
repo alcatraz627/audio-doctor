@@ -1,4 +1,5 @@
 import AppKit
+import ClaudeMacKit
 import SwiftUI
 
 /// Starts the app: the model, the menu-bar controller, and the Doctor window.

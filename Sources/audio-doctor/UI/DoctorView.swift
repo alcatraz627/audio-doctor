@@ -1,3 +1,4 @@
+import ClaudeMacKit
 import SwiftUI
 
 /// The Doctor window. Five compact tabs that size to their content: what is

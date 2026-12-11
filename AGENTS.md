@@ -14,7 +14,7 @@ here moves the owner's audio somewhere they did not ask for.
 | Policy | `Sources/audio-doctor/Policy/` | Pure decisions: diagnosis, healing, settings |
 | Model | `Sources/audio-doctor/DoctorModel.swift` | Runs the policy and holds what the UI shows |
 | UI | `Sources/audio-doctor/UI/` | Menu bar icon, panel, hover card, Doctor window |
-| App menu | `Sources/audio-doctor/AppMenu.swift` | The shared menu bar and Dock presence |
+| App menu | `ClaudeMacKit` (`../claude-mac-kit`) | The shared menu bar, Dock presence and translucent backdrop |
 | Packaging | `build.sh`, `Resources/Info.plist` | Wraps the SwiftPM binary into a signed `.app` |
 
 ## Build, run, test

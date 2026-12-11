@@ -14,9 +14,14 @@ let package = Package(
     products: [
         .executable(name: "audio-doctor", targets: ["audio-doctor"]),
     ],
+    dependencies: [
+        // The shared app menu, Dock presence and translucent backdrop.
+        .package(path: "../claude-mac-kit"),
+    ],
     targets: [
         .executableTarget(
             name: "audio-doctor",
+            dependencies: [.product(name: "ClaudeMacKit", package: "claude-mac-kit")],
             path: "Sources/audio-doctor",
             linkerSettings: [
                 .linkedFramework("CoreAudio"),

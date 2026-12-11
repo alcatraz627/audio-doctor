@@ -1,3 +1,4 @@
+import ClaudeMacKit
 import SwiftUI
 
 /// The glanceable card shown while hovering the menu-bar icon: health, the
