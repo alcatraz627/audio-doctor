@@ -18,6 +18,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Vendor/ClaudeMacKit is a copy of the kit. When the kit sits beside this repo,
+# say so if the copy has drifted. A warning only: a fresh clone has no kit.
+if [[ -x ../claude-mac-kit/scripts/kit-sync.sh ]]; then
+    ../claude-mac-kit/scripts/kit-sync.sh --check "$(pwd)" >/dev/null ||
+        echo "[build] WARN: Vendor/ClaudeMacKit differs from ../claude-mac-kit; run ../claude-mac-kit/scripts/kit-sync.sh"
+fi
+
 APP="Audio Doctor.app"
 EXEC="audio-doctor"
 INSTALL_DIR="${HOME}/Applications/${APP}"
