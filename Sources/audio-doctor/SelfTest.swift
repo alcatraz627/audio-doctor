@@ -294,6 +294,25 @@ enum SelfTest {
         check(SettingsStore.load(suite) == custom, "settings round-trip")
         suite.removePersistentDomain(forName: "audio-doctor-selftest")
 
+        // Text size: a measurement written as a bare number would not follow it. Read
+        // from the sources, so it runs only on a Mac that has them.
+        TextSize.factor = 1.2
+        check(abs(10.pt - 12) < 0.001 && abs(Theme.m - 14.4) < 0.001, "a measurement follows the text size")
+        TextSize.factor = 1
+        let raw = try! NSRegularExpression(pattern:
+            #"(\.system\(size: |[wW]idth: |[hH]eight: |cornerRadius: |spacing: |minLength: |\.padding\((\.\w+, )?)[1-9][0-9]*(\.[0-9]+)?[,) ]"#)
+        let ui = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("UI")
+        var stray: [String] = []
+        for f in (try? FileManager.default.contentsOfDirectory(at: ui, includingPropertiesForKeys: nil)) ?? []
+            where !["IconArt.swift", "StatusController.swift"].contains(f.lastPathComponent) {
+            for (n, line) in ((try? String(contentsOf: f, encoding: .utf8)) ?? "").components(separatedBy: "\n").enumerated() {
+                let code = line.components(separatedBy: "//")[0]
+                if code.contains("lineWidth") || code.contains("NSRect(") || code.contains("NSSize(") { continue }
+                if raw.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil { stray.append("\(f.lastPathComponent):\(n + 1)") }
+            }
+        }
+        check(stray.isEmpty, "bare measurements: \(stray.joined(separator: ", "))")
+
         print(failures == 0 ? "self-test: \(passes) passed" : "self-test: \(failures) FAILED, \(passes) passed")
         return failures == 0
     }

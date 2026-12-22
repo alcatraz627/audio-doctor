@@ -13,14 +13,14 @@ struct LevelsCard: View {
             HStack {
                 Text("LEVELS · LIVE").sectionLabel()
                 Spacer()
-                Text("peak hold 2 s").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text("peak hold 2 s").font(.system(size: 10.pt)).foregroundStyle(.secondary)
             }
             Grid(alignment: .leading, horizontalSpacing: Theme.s, verticalSpacing: 7) {
                 meterRow("Out L", r.left, r.peakLeft, help: "Left output level")
                 meterRow("Out R", r.right, r.peakRight, help: "Right output level")
                 GridRow {
                     Text("Mic").font(Theme.mono).foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 2.pt) {
                         SegmentMeter(level: r.mic, peak: r.micPeak, dim: !r.micMetering)
                         if let stats = r.micStats {
                             NoiseMarker(at: Levels.unit(db: stats.roomDB))
@@ -31,7 +31,7 @@ struct LevelsCard: View {
             }
             if r.micMetering {
                 MicHistory(points: r.micHistory, room: r.micStats.map { Levels.unit(db: $0.roomDB) })
-                    .frame(height: 24)
+                    .frame(height: 24.pt)
                 HStack {
                     Text("mic · last 30 s")
                     Spacer()
@@ -44,15 +44,15 @@ struct LevelsCard: View {
                 Text("WHAT YOU HEAR").sectionLabel()
                 Spacer()
                 if let o = output, o.isInCallMode {
-                    Text("call mode: up to \(Levels.khz(o.sampleRate / 2)) kHz").font(.system(size: 10)).foregroundStyle(.red)
+                    Text("call mode: up to \(Levels.khz(o.sampleRate / 2)) kHz").font(.system(size: 10.pt)).foregroundStyle(.red)
                 } else if let o = output, o.sampleRate > 0 {
                     Text("\(Levels.khz(o.sampleRate)) kHz \(o.channels >= 2 ? "stereo" : "mono")")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .font(.system(size: 10.pt)).foregroundStyle(.secondary)
                 }
             }
             .padding(.top, Theme.xs)
             let cut = output.flatMap { $0.isInCallMode ? Levels.cutBand(outputRate: $0.sampleRate) : nil }
-            Spectrum(bands: r.bands, cutBand: cut).frame(height: 44)
+            Spectrum(bands: r.bands, cutBand: cut).frame(height: 44.pt)
                 .hint(cut != nil ? "The red part is what a call-mode headset drops" : "Loudness from 50 Hz to 20 kHz")
             HStack {
                 Text("50 Hz")
@@ -61,7 +61,7 @@ struct LevelsCard: View {
                 Spacer()
                 Text("20 kHz")
             }
-            .font(.system(size: 9)).foregroundStyle(.tertiary)
+            .font(.system(size: 9.pt)).foregroundStyle(.tertiary)
             .hint(cut != nil ? "The red part is what a call-mode headset drops" : "Lowest and highest pitch shown")
 
             Text(Levels.summary(output: output, mic: r.micStats, micMetering: r.micMetering, outputBlocked: r.outputBlocked))
@@ -100,14 +100,14 @@ struct SegmentMeter: View {
                 let color: Color = !lit ? Theme.well.opacity(1)
                     : frac > 0.85 ? .red : frac > 0.7 ? .orange : Theme.teal
                 let rect = CGRect(x: CGFloat(i) * w, y: 0, width: w - 2, height: size.height)
-                ctx.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(color))
+                ctx.fill(Path(roundedRect: rect, cornerRadius: 1.5.pt), with: .color(color))
             }
             if !dim, peak > 0.01 {
                 let x = min(size.width - 2, size.width * CGFloat(peak))
-                ctx.fill(Path(CGRect(x: x, y: -1, width: 2, height: size.height + 2)), with: .color(.primary))
+                ctx.fill(Path(CGRect(x: x, y: -1, width: 2.pt, height: size.height + 2)), with: .color(.primary))
             }
         }
-        .frame(height: 8)
+        .frame(height: 8.pt)
     }
 }
 
@@ -118,10 +118,10 @@ private struct NoiseMarker: View {
     var body: some View {
         GeometryReader { geo in
             Image(systemName: "arrowtriangle.up.fill")
-                .font(.system(size: 6)).foregroundStyle(.secondary)
+                .font(.system(size: 6.pt)).foregroundStyle(.secondary)
                 .offset(x: geo.size.width * CGFloat(at) - 3)
         }
-        .frame(height: 7)
+        .frame(height: 7.pt)
     }
 }
 
@@ -171,7 +171,7 @@ private struct Spectrum: View {
             let w = size.width / CGFloat(n)
             if let cut = cutBand {
                 let x = CGFloat(cut) * w
-                ctx.fill(Path(roundedRect: CGRect(x: x, y: 0, width: size.width - x, height: size.height), cornerRadius: 4),
+                ctx.fill(Path(roundedRect: CGRect(x: x, y: 0, width: size.width - x, height: size.height), cornerRadius: 4.pt),
                          with: .color(.red.opacity(0.14)))
                 var line = Path()
                 line.move(to: CGPoint(x: x, y: 0))
@@ -181,7 +181,7 @@ private struct Spectrum: View {
             for (i, v) in bands.enumerated() {
                 let h = max(2, size.height * CGFloat(v))
                 let rect = CGRect(x: CGFloat(i) * w + 1, y: size.height - h, width: w - 2, height: h)
-                let bar = Path(roundedRect: rect, cornerRadius: 1.2)
+                let bar = Path(roundedRect: rect, cornerRadius: 1.2.pt)
                 if let cut = cutBand, i >= cut {
                     ctx.fill(bar, with: .color(.red.opacity(0.25)))
                     ctx.stroke(bar, with: .color(.red.opacity(0.8)), lineWidth: 0.6)

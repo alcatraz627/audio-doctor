@@ -59,6 +59,7 @@ final class StatusController: NSObject {
     /// Meters for the panel; they run only while the panel is open.
     private let levels: LevelMonitor
     private let openDoctor: () -> Void
+    private let openSettings: () -> Void
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menuPanel = AnchoredPanel(interactive: true)
     private let hoverPanel = AnchoredPanel(interactive: false)
@@ -67,11 +68,12 @@ final class StatusController: NSObject {
     private var subscription: AnyCancellable?
     private var lastIconKey = ""
 
-    init(model: DoctorModel, tester: AudioTester, openDoctor: @escaping () -> Void) {
+    init(model: DoctorModel, tester: AudioTester, openSettings: @escaping () -> Void, openDoctor: @escaping () -> Void) {
         self.model = model
         self.tester = tester
         self.levels = LevelMonitor(model: model)
         self.openDoctor = openDoctor
+        self.openSettings = openSettings
         super.init()
         guard let button = statusItem.button else { return }
         button.target = self
@@ -128,7 +130,7 @@ final class StatusController: NSObject {
         guard !menuPanel.isVisible, let button = statusItem.button else { return }
         model.refresh()
         // A fresh host each time, so the card's animations only run while it's on screen.
-        hoverPanel.contentView = NSHostingView(rootView: HoverCard(model: model))
+        hoverPanel.contentView = NSHostingView(rootView: Scaled { [model] in HoverCard(model: model) })
         hoverPanel.anchor(below: button)
         hoverPanel.alphaValue = 0
         hoverPanel.orderFrontRegardless()
@@ -153,9 +155,14 @@ final class StatusController: NSObject {
         guard let button = statusItem.button else { return }
         model.refresh()
         levels.start()
-        let view = MenuView(model: model, tester: tester, levels: levels) { [weak self] in
-            self?.closeMenu()
-            self?.openDoctor()
+        let view = Scaled { [model, tester, levels, weak self] in
+            MenuView(model: model, tester: tester, levels: levels, openSettings: {
+                self?.closeMenu()
+                self?.openSettings()
+            }, openDoctor: {
+                self?.closeMenu()
+                self?.openDoctor()
+            })
         }
         .background(VisualEffect(material: .popover, cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke))

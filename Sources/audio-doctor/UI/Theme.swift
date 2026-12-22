@@ -6,13 +6,13 @@ import SwiftUI
 /// so spacing stays consistent and dark and light both read well.
 enum Theme {
     // Spacing scale. Nothing in the UI uses a number off this scale.
-    static let xs: CGFloat = 4
-    static let s: CGFloat = 8
-    static let m: CGFloat = 12
-    static let l: CGFloat = 16
+    static var xs: CGFloat { 4.pt }
+    static var s: CGFloat { 8.pt }
+    static var m: CGFloat { 12.pt }
+    static var l: CGFloat { 16.pt }
 
-    static let radius: CGFloat = 12
-    static let smallRadius: CGFloat = 8
+    static var radius: CGFloat { 12.pt }
+    static var smallRadius: CGFloat { 8.pt }
 
     /// The teal-to-indigo of the app icon, used for anything "live and healthy".
     static let brand = LinearGradient(colors: [Color(red: 0.13, green: 0.78, blue: 0.72), Color(red: 0.36, green: 0.42, blue: 0.95)],
@@ -34,11 +34,11 @@ enum Theme {
     /// A recessed well inside a card (meters, tracks).
     static let well = Color.primary.opacity(0.07)
 
-    static func title(_ size: CGFloat = 13) -> Font { .system(size: size, weight: .semibold, design: .rounded) }
-    static let label = Font.system(size: 9, weight: .bold, design: .rounded)
-    static let body = Font.system(size: 12)
-    static let small = Font.system(size: 10.5)
-    static let mono = Font.system(size: 10, weight: .medium).monospacedDigit()
+    static func title(_ size: CGFloat = 13) -> Font { .system(size: size * TextSize.factor, weight: .semibold, design: .rounded) }
+    static var label: Font { Font.system(size: 9.pt, weight: .bold, design: .rounded) }
+    static var body: Font { Font.system(size: 12.pt) }
+    static var small: Font { Font.system(size: 10.5.pt) }
+    static var mono: Font { Font.system(size: 10.pt, weight: .medium).monospacedDigit() }
 }
 
 /// A rounded card with the standard fill, hairline border and padding.

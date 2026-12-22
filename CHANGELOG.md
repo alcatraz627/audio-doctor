@@ -2,15 +2,23 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
-## Unreleased
+## 0.2.0 (2026-12-22)
 
 ### Added
+- A Settings window (Cmd-, or the gear in the panel and the Doctor window), with
+  pages for healing, general, look and about. The Healing page shows the live route
+  and why each device is in use, above the switches that decide it.
+- Theme (System, Light, Dark) and text size (small, medium, large), at the foot of
+  the Settings sidebar. The panel, the hover card and both windows follow.
+- An About page: what the app costs, what changed in each version, links, where its
+  files are, and a check for updates that runs only when pressed.
 - A standard menu bar while the Doctor window is open: Cmd-Q quits, Cmd-W closes
   the window, Cmd-H hides, Cmd-M minimizes, and copy and paste work in text fields.
 - `AGENTS.md`, the setup guide for working on the repo.
 - Settings > "Show in Dock and app switcher", which takes effect at once.
 
 ### Changed
+- The Doctor window's Settings tab is now that window. Every switch moved with it.
 - The menu panel and the hover card use the system's translucent backdrop, like
   other macOS menus.
 

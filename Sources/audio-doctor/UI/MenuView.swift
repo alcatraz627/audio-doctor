@@ -8,14 +8,17 @@ struct MenuView: View {
     @ObservedObject var tester: AudioTester
     let levels: LevelMonitor
     let openDoctor: () -> Void
+    var openSettings: () -> Void = {}
     /// What the pointer is over, said in the foot line: this panel cannot show tooltips.
     @State private var hint: String
 
-    init(model: DoctorModel, tester: AudioTester, levels: LevelMonitor, hint: String = "", openDoctor: @escaping () -> Void) {
+    init(model: DoctorModel, tester: AudioTester, levels: LevelMonitor, hint: String = "",
+         openSettings: @escaping () -> Void = {}, openDoctor: @escaping () -> Void) {
         self.model = model
         self.tester = tester
         self.levels = levels
         self.openDoctor = openDoctor
+        self.openSettings = openSettings
         _hint = State(initialValue: hint)
     }
 
@@ -35,11 +38,11 @@ struct MenuView: View {
 
             VStack(spacing: Theme.m) {
                 RouteRow(model: model, tester: tester, direction: .output)
-                OutputVolume(model: model).padding(.leading, 30)
+                OutputVolume(model: model).padding(.leading, 30.pt)
                 Divider().opacity(0.6)
                 RouteRow(model: model, tester: tester, direction: .input)
                 if tester.mode == .meter || tester.mode == .recording {
-                    LevelMeter(level: tester.level, peak: tester.peak).frame(height: 6).padding(.leading, 30)
+                    LevelMeter(level: tester.level, peak: tester.peak).frame(height: 6.pt).padding(.leading, 30.pt)
                         .transition(.opacity)
                 }
             }
@@ -72,7 +75,7 @@ struct MenuView: View {
             hintLine
         }
         .padding(Theme.m)
-        .frame(width: 340)
+        .frame(width: 340.pt)
         .environment(\.hintMedium, .line($hint))
         .animation(.easeOut(duration: 0.18), value: tester.mode)
         .animation(.easeOut(duration: 0.18), value: model.findings.map(\.id))
@@ -80,27 +83,27 @@ struct MenuView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 9) {
-            Image(nsImage: IconArt.appIconImage()).resizable().frame(width: 28, height: 28)
-            VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: 9.pt) {
+            Image(nsImage: IconArt.appIconImage()).resizable().frame(width: 28.pt, height: 28.pt)
+            VStack(alignment: .leading, spacing: 1.pt) {
                 Text("Audio Doctor").font(Theme.title(14))
-                HStack(spacing: 6) {
+                HStack(spacing: 6.pt) {
                     // A read that outlasts half a second changes only the line that says when devices were read.
                     if model.slowRead && !model.readStuck {
                         ProgressView().controlSize(.mini)
-                        Text("Reading devices").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("Reading devices").font(.system(size: 11.pt)).foregroundStyle(.secondary)
                     } else {
                         HealthLine(findings: model.findings, checking: !model.hasRead)
                     }
                 }
             }
             Spacer()
-            VStack(alignment: .trailing, spacing: 1) {
+            VStack(alignment: .trailing, spacing: 1.pt) {
                 Toggle("Auto-heal", isOn: Binding(get: { model.settings.enabled }, set: { model.settings.enabled = $0 }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                     .accessibilityLabel("Auto-heal")
                     .disabled(model.observeOnly)
-                Text("Auto-heal").font(.system(size: 9)).foregroundStyle(.tertiary)
+                Text("Auto-heal").font(.system(size: 9.pt)).foregroundStyle(.tertiary)
             }
             .hint(model.observeOnly ? "Observe-only: nothing changes this session"
                   : model.settings.enabled ? "Auto-heal on: devices follow your order"
@@ -113,7 +116,7 @@ struct MenuView: View {
     private var hintLine: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
             Text(hint.isEmpty ? restingHint(at: tl.date) : hint)
-                .font(.system(size: 11))
+                .font(.system(size: 11.pt))
                 .foregroundStyle(hint.isEmpty ? .tertiary : .secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -129,12 +132,13 @@ struct MenuView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 6.pt) {
             ChipButton(title: "Doctor", symbol: "stethoscope", tint: .primary) { openDoctor() }
             Spacer()
             ForEach(SystemLink.shortcuts) { link in
                 IconButton(symbol: link.symbol, label: link.title) { link.open() }
             }
+            IconButton(symbol: "gearshape", label: "Settings", action: openSettings)
             IconButton(symbol: "power", label: "Quit Audio Doctor") { NSApp.terminate(nil) }
         }
     }
@@ -148,11 +152,11 @@ struct Banner: View {
 
     var body: some View {
         HStack(spacing: Theme.s) {
-            Capsule().fill(tint).frame(width: 3, height: 16)
+            Capsule().fill(tint).frame(width: 3.pt, height: 16.pt)
             Image(systemName: symbol).foregroundStyle(tint)
             Text(text).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
         }
-        .font(.system(size: 11, weight: .medium))
+        .font(.system(size: 11.pt, weight: .medium))
         .card(padding: Theme.s)
     }
 }
@@ -166,12 +170,12 @@ struct HealthLine: View {
     var body: some View {
         let worst = Diagnosis.worst(findings)
         let issues = findings.filter { $0.severity >= .warn }.count
-        HStack(spacing: 4) {
-            Circle().fill(checking ? Color.secondary.opacity(0.4) : worst.color).frame(width: 6, height: 6)
+        HStack(spacing: 4.pt) {
+            Circle().fill(checking ? Color.secondary.opacity(0.4) : worst.color).frame(width: 6.pt, height: 6.pt)
             Text(checking ? "Checking"
                  : issues == 0 ? (worst == .ok ? "Healthy" : "Working, see notes")
                  : issues == 1 ? "1 issue" : "\(issues) issues")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .font(.system(size: 11.pt)).foregroundStyle(.secondary)
         }
         .hint(checking ? nil : findings.first(where: { $0.severity == worst && worst > .ok })?.title
               ?? (worst == .ok ? "Audio looks healthy" : nil))
@@ -189,27 +193,27 @@ struct RouteRow: View {
         let current = model.snapshot.current(direction)
         let inUse = current.map(isInUse) ?? false
         let callMode = current.map { $0.isInCallMode || ($0.direction == .input && $0.transport.isBluetooth && inUse) } ?? false
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: 8.pt) {
             Image(systemName: current?.symbol ?? (direction == .output ? (model.hasRead ? "speaker.slash" : "speaker")
                                                   : (model.hasRead ? "mic.slash" : "mic")))
-                .font(.system(size: 13)).foregroundStyle(callMode ? Color.red : current == nil ? Color.secondary : Color.accentColor)
-                .frame(width: 22)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+                .font(.system(size: 13.pt)).foregroundStyle(callMode ? Color.red : current == nil ? Color.secondary : Color.accentColor)
+                .frame(width: 22.pt)
+            VStack(alignment: .leading, spacing: 2.pt) {
+                HStack(spacing: 6.pt) {
                     Text(direction == .output ? "OUTPUT" : "INPUT")
-                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                        .font(.system(size: 9.pt, weight: .semibold)).foregroundStyle(.tertiary)
                     if let current { FormatBadge(device: current, inUse: inUse) }
                 }
                 Button {
                     DevicePopup.show(model: model, direction: direction)
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(current?.name ?? (model.hasRead ? "None" : "Checking")).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    HStack(spacing: 4.pt) {
+                        Text(current?.name ?? (model.hasRead ? "None" : "Checking")).font(.system(size: 12.5.pt, weight: .semibold)).lineLimit(1)
                         if model.overrides[direction] != nil {
-                            Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(.orange)
+                            Image(systemName: "pin.fill").font(.system(size: 8.pt)).foregroundStyle(.orange)
                                 .hint("Pinned by you (undo with Back to automatic)")
                         }
-                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.down").font(.system(size: 8.pt, weight: .bold)).foregroundStyle(.secondary)
                     }
                     .contentShape(Rectangle())
                 }
@@ -218,19 +222,19 @@ struct RouteRow: View {
                 .hint(model.observeOnly ? "Observe-only: picking is off"
                       : "Choose \(direction == .output ? "an output" : "an input") device")
                 if let why = model.explanations[direction], !model.observeOnly {
-                    Text(why).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
+                    Text(why).font(.system(size: 10.pt)).foregroundStyle(.secondary).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 4.pt)
             VStack(spacing: 0) {
                 IconButton(symbol: "chevron.up", label: "Previous \(direction.rawValue) device",
-                           help: model.observeOnly ? Self.observeHint : model.stepTarget(direction, down: false), size: 9) {
+                           help: model.observeOnly ? Self.observeHint : model.stepTarget(direction, down: false), size: 9.pt) {
                     model.step(direction, down: false)
                 }
                 .disabled(model.observeOnly || !model.canStep(direction, down: false))
                 IconButton(symbol: "chevron.down", label: "Next \(direction.rawValue) device",
-                           help: model.observeOnly ? Self.observeHint : model.stepTarget(direction, down: true), size: 9) {
+                           help: model.observeOnly ? Self.observeHint : model.stepTarget(direction, down: true), size: 9.pt) {
                     model.step(direction, down: true)
                 }
                 .disabled(model.observeOnly || !model.canStep(direction, down: true))
@@ -294,7 +298,7 @@ struct StereoQuestion: View {
                 Image(systemName: "questionmark.circle.fill").foregroundStyle(Theme.teal)
                 VStack(alignment: .leading, spacing: Theme.s) {
                     Text("Lower note only on the left, higher note only on the right?").font(Theme.title(12))
-                    HStack(spacing: 6) {
+                    HStack(spacing: 6.pt) {
                         Button("Yes, sounded right") { tester.answerStereo(heardCorrectly: true) }.controlSize(.small)
                         Button("No") { tester.answerStereo(heardCorrectly: false) }.controlSize(.small)
                     }
@@ -303,13 +307,13 @@ struct StereoQuestion: View {
             .card()
         } else if tester.stereoFailed {
             let out = model.snapshot.current(.output)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("The output is playing mono").font(.system(size: 11.5, weight: .semibold))
+            VStack(alignment: .leading, spacing: 6.pt) {
+                Text("The output is playing mono").font(.system(size: 11.5.pt, weight: .semibold))
                 Text(out?.transport.isBluetooth == true
                      ? "A Bluetooth headset plays mono while in call mode. Reconnecting it usually brings stereo back."
                      : "The device or its settings are mixing both sides together. Check Audio MIDI Setup's speaker configuration.")
-                    .font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 6) {
+                    .font(.system(size: 10.5.pt)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6.pt) {
                     if let out, out.transport.isBluetooth, !model.observeOnly {
                         ActionButton(action: .restoreStereo(out), primary: true) { model.perform(.restoreStereo(out)) }
                     } else {
@@ -335,11 +339,11 @@ struct TestProblem: View {
                 .transition(.opacity)
         }
         if let p = tester.problem {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 8.pt) {
                 Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(p.message).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 5.pt) {
+                    Text(p.message).font(.system(size: 11.pt)).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6.pt) {
                         if let link = p.link {
                             ActionButton(action: .openLink(link), primary: true) { link.open() }
                         }
@@ -361,7 +365,7 @@ struct OutputVolume: View {
             EmptyView()
         } else if !model.outputVolumeSettable {
             Label("Volume is set on the device itself", systemImage: "speaker.wave.2")
-                .font(.system(size: 10)).foregroundStyle(.tertiary)
+                .font(.system(size: 10.pt)).foregroundStyle(.tertiary)
         } else if let v = model.outputVolume {
             VolumeSlider(value: v, muted: model.outputMuted, enabled: !model.observeOnly) { model.setOutputVolume($0) }
         }
@@ -392,7 +396,7 @@ struct IconButton: View {
                 }
             }
             .frame(width: size + 12, height: size + 10)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(hover && enabled ? 0.18 : 0)))
+            .background(RoundedRectangle(cornerRadius: 5.pt).fill(Color.secondary.opacity(hover && enabled ? 0.18 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -412,15 +416,15 @@ struct VolumeSlider: View {
     let set: (Float) -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: muted ? "speaker.slash.fill" : "speaker.fill").font(.system(size: 9))
+        HStack(spacing: 6.pt) {
+            Image(systemName: muted ? "speaker.slash.fill" : "speaker.fill").font(.system(size: 9.pt))
                 .foregroundStyle(muted ? Color.orange : Color.secondary.opacity(0.6))
             Slider(value: Binding(get: { Double(value) }, set: { set(Float($0)) }), in: 0...1)
                 .controlSize(.mini).disabled(!enabled)
                 .opacity(muted ? 0.45 : 1)
             Text(muted ? "Muted" : "\(Int((value * 100).rounded()))%")
-                .font(.system(size: 10).monospacedDigit()).foregroundStyle(muted ? Color.orange : Color.secondary)
-                .frame(width: 38, alignment: .trailing)
+                .font(.system(size: 10.pt).monospacedDigit()).foregroundStyle(muted ? Color.orange : Color.secondary)
+                .frame(width: 38.pt, alignment: .trailing)
         }
         .hint(!enabled ? "Observe-only: nothing changes this session" : muted ? "Output is muted" : "Output volume")
     }
@@ -443,7 +447,7 @@ struct LevelMeter: View {
                     .animation(.linear(duration: 0.08), value: level)
                 if peak > 0.01 {
                     Rectangle().fill(Color.primary.opacity(0.7))
-                        .frame(width: 2)
+                        .frame(width: 2.pt)
                         .offset(x: max(0, geo.size.width * CGFloat(peak) - 1))
                 }
             }

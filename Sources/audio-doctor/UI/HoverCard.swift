@@ -10,11 +10,11 @@ struct HoverCard: View {
     var body: some View {
         let out = model.snapshot.current(.output)
         let input = model.snapshot.current(.input)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10.pt) {
             HStack {
                 if model.slowRead && !model.readStuck {
                     ProgressView().controlSize(.mini)
-                    Text("Reading devices").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text("Reading devices").font(.system(size: 11.pt)).foregroundStyle(.secondary)
                 } else {
                     HealthLine(findings: model.findings, checking: !model.hasRead)
                 }
@@ -25,13 +25,13 @@ struct HoverCard: View {
                 Banner(symbol: "exclamationmark.triangle", text: DoctorModel.stuckReadAdvice, tint: .orange)
             }
             if let top = model.findings.first(where: { $0.severity >= .warn }) {
-                Text(top.title).font(.system(size: 11, weight: .medium)).foregroundStyle(top.severity.color).lineLimit(2)
+                Text(top.title).font(.system(size: 11.pt, weight: .medium)).foregroundStyle(top.severity.color).lineLimit(2)
             }
 
             RouteGraph(snapshot: model.snapshot, settings: model.settings, compact: true)
                 .padding(.vertical, Theme.xs)
 
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 8.pt) {
                 StatTile(title: "Output", value: out?.name ?? (model.hasRead ? "None" : "Checking"),
                          detail: out.map { "\($0.formatLabel) · \($0.transport.label)" } ?? (model.hasRead ? "Nothing selected" : ""),
                          gauge: model.outputVolumeSettable ? model.outputVolume : nil, muted: model.outputMuted,
@@ -41,27 +41,27 @@ struct HoverCard: View {
                          gauge: nil, muted: false, alert: input == nil && model.hasRead)
             }
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 3.pt) {
                 usageLine("Playing", model.snapshot.clients.filter { $0.isPlaying && $0.isNotable }.map(\.name))
                 usageLine("Recording", model.snapshot.clients.filter { $0.isRecording && $0.isNotable }.map(\.name))
                 if !model.snapshot.clientsAvailable {
-                    Text("macOS isn't reporting which apps use audio").font(.system(size: 10)).foregroundStyle(.orange)
+                    Text("macOS isn't reporting which apps use audio").font(.system(size: 10.pt)).foregroundStyle(.orange)
                 }
             }
 
             Divider().opacity(0.5)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 3.pt) {
                 Text(RouteStory.lastMinutes(model.history, minutes: 5))
-                    .font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Text(lastHealText).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 10.5.pt)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(lastHealText).font(.system(size: 10.5.pt)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(12)
-        .frame(width: 320)
+        .padding(12.pt)
+        .frame(width: 320.pt)
         // The card ignores the mouse, so it can show no tooltip and no hint line.
         .environment(\.hintMedium, .none)
-        .background(VisualEffect(material: .toolTip, cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke))
+        .background(VisualEffect(material: .toolTip, cornerRadius: 14.pt))
+        .overlay(RoundedRectangle(cornerRadius: 14.pt, style: .continuous).strokeBorder(Theme.stroke))
     }
 
     @ViewBuilder private var modeLabel: some View {
@@ -75,22 +75,22 @@ struct HoverCard: View {
             tag("Paused", .orange)
         } else if !pinned.isEmpty {
             Label("Pinned \(pinned.map(\.rawValue).joined(separator: " + "))", systemImage: "pin.fill")
-                .font(.system(size: 10)).foregroundStyle(.orange)
+                .font(.system(size: 10.pt)).foregroundStyle(.orange)
         } else {
             tag("Automatic", .secondary)
         }
     }
 
     private func tag(_ s: String, _ c: Color) -> some View {
-        Text(s).font(.system(size: 10, weight: .medium)).foregroundStyle(c)
+        Text(s).font(.system(size: 10.pt, weight: .medium)).foregroundStyle(c)
     }
 
     private func usageLine(_ label: String, _ names: [String]) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(label.uppercased()).font(.system(size: 8.5, weight: .semibold)).foregroundStyle(.tertiary)
-                .frame(width: 62, alignment: .leading)
+        HStack(alignment: .firstTextBaseline, spacing: 6.pt) {
+            Text(label.uppercased()).font(.system(size: 8.5.pt, weight: .semibold)).foregroundStyle(.tertiary)
+                .frame(width: 62.pt, alignment: .leading)
             Text(names.isEmpty ? (model.hasRead ? "nothing" : "checking") : names.joined(separator: ", "))
-                .font(.system(size: 11)).foregroundStyle(names.isEmpty ? .tertiary : .primary)
+                .font(.system(size: 11.pt)).foregroundStyle(names.isEmpty ? .tertiary : .primary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -119,14 +119,14 @@ struct StatTile: View {
     let alert: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title.uppercased()).font(.system(size: 8.5, weight: .semibold)).foregroundStyle(.tertiary)
-            Text(value).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+        VStack(alignment: .leading, spacing: 3.pt) {
+            Text(title.uppercased()).font(.system(size: 8.5.pt, weight: .semibold)).foregroundStyle(.tertiary)
+            Text(value).font(.system(size: 12.pt, weight: .semibold)).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(detail).font(.system(size: 9.5)).foregroundStyle(alert ? Color.red : Color.secondary)
+            Text(detail).font(.system(size: 9.5.pt)).foregroundStyle(alert ? Color.red : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let gauge {
-                HStack(spacing: 4) {
+                HStack(spacing: 4.pt) {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.secondary.opacity(0.15))
@@ -134,11 +134,11 @@ struct StatTile: View {
                                 .frame(width: geo.size.width * CGFloat(gauge))
                         }
                     }
-                    .frame(height: 3)
-                    Text(muted ? "muted" : "\(Int(gauge * 100))%").font(.system(size: 8.5).monospacedDigit())
+                    .frame(height: 3.pt)
+                    Text(muted ? "muted" : "\(Int(gauge * 100))%").font(.system(size: 8.5.pt).monospacedDigit())
                         .foregroundStyle(muted ? Color.orange : Color.secondary)
                 }
-                .padding(.top, 2)
+                .padding(.top, 2.pt)
             }
         }
         .padding(Theme.s)

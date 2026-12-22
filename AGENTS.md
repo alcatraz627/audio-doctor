@@ -13,7 +13,7 @@ here moves the owner's audio somewhere they did not ask for.
 | Core | `Sources/audio-doctor/Core/` | CoreAudio and Bluetooth reads, the tester, level meters |
 | Policy | `Sources/audio-doctor/Policy/` | Pure decisions: diagnosis, healing, settings |
 | Model | `Sources/audio-doctor/DoctorModel.swift` | Runs the policy and holds what the UI shows |
-| UI | `Sources/audio-doctor/UI/` | Menu bar icon, panel, hover card, Doctor window |
+| UI | `Sources/audio-doctor/UI/` | Menu bar icon, panel, hover card, Doctor window, Settings window |
 | App menu | `Vendor/ClaudeMacKit` (copy of `../claude-mac-kit`; edit the kit, run its `scripts/kit-sync.sh`) | The shared menu bar, Dock presence and translucent backdrop |
 | Packaging | `build.sh`, `Resources/Info.plist` | Wraps the SwiftPM binary into a signed `.app` |
 
@@ -25,6 +25,7 @@ here moves the owner's audio somewhere they did not ask for.
 ./build.sh --test          # the policy self-test (no XCTest: it needs full Xcode)
 ./build.sh --dev --observe # a separate copy that explains but never changes devices
 ./build.sh --dev-stop      # stop that copy
+"Audio Doctor.app/Contents/MacOS/audio-doctor" --observe --capture <dir>   # every screen to pictures; add -textSize large
 .build/debug/audio-doctor --dump    # devices, formats, and which apps use audio
 ```
 
@@ -47,5 +48,6 @@ Bump `CFBundleShortVersionString` in `Resources/Info.plist`, add the
 - Never fight forever: when something keeps switching a device back, pause and
   say what.
 - Every device shows why it is the one in use.
-- The app follows the shared Mac app standard:
-  `~/.claude/features/macos-menubar-widget.md` §15.
+- Every measurement in `UI/` is written `12.pt`, so the text size reaches it. The
+  self-test fails on a bare one.
+- The app follows the shared Mac app standard: `~/.claude/features/mac-apps/`.

@@ -33,11 +33,11 @@ struct ActivityTimeline: View {
             let gap: CGFloat = compact ? 5 : 7
             let labelW: CGFloat = compact ? 44 : 92
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .top, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4.pt) {
+                HStack(alignment: .top, spacing: 6.pt) {
                     VStack(alignment: .trailing, spacing: gap) {
                         ForEach(lanes) { l in
-                            Text(l.label).font(.system(size: compact ? 8.5 : 10.5)).foregroundStyle(.secondary)
+                            Text(l.label).font(.system(size: compact ? 8.5.pt : 10.5.pt)).foregroundStyle(.secondary)
                                 .lineLimit(1).frame(width: labelW, height: laneH, alignment: .trailing)
                                 .hint(l.label)
                         }
@@ -146,8 +146,8 @@ struct ActivityTimeline: View {
                         .foregroundStyle(.tertiary)
                     }
                 }
-                .font(.system(size: compact ? 8.5 : 10.5))
-                .frame(height: compact ? 11 : 14)
+                .font(.system(size: compact ? 8.5.pt : 10.5.pt))
+                .frame(height: compact ? 11.pt : 14.pt)
                 .padding(.leading, labelW + 6)
             }
         }
@@ -231,12 +231,12 @@ private struct HoverTip: View {
     let text: String
     var body: some View {
         Text(text)
-            .font(.system(size: 10))
+            .font(.system(size: 10.pt))
             .lineLimit(2)
-            .padding(.horizontal, 7).padding(.vertical, 4)
-            .frame(width: 220, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 6).fill(.regularMaterial))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.2)))
+            .padding(.horizontal, 7.pt).padding(.vertical, 4.pt)
+            .frame(width: 220.pt, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 6.pt).fill(.regularMaterial))
+            .overlay(RoundedRectangle(cornerRadius: 6.pt).strokeBorder(Color.secondary.opacity(0.2)))
     }
 }
 

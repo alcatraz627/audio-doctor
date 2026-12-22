@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let tester = AudioTester()
     private var status: StatusController!
     private var window: NSWindow?
+    private lazy var settings = SettingsWindow(model: model)
     private var autoQuit: Timer?
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -20,8 +21,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.applicationIconImage = IconArt.appIconImage()
         model = DoctorModel(observeOnly: args.contains("--observe"))
         tester.onActiveChange = { [weak model] active in model?.testerActive(active) }
-        status = StatusController(model: model, tester: tester) { [weak self] in self?.showDoctor() }
-        AppMenu.install(appName: "Audio Doctor")
+        status = StatusController(model: model, tester: tester, openSettings: { [weak self] in self?.showSettings() },
+                                  openDoctor: { [weak self] in self?.showDoctor() })
+        LookStore.shared.look.apply()
+        AppMenu.install(appName: "Audio Doctor", settings: (self, #selector(showSettings)))
         model.start()
 
         if let i = args.firstIndex(of: "--capture"), i + 1 < args.count {
@@ -31,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         if args.contains("--open-doctor") { showDoctor() }
+        if args.contains("--open-settings") { showSettings() }
         // --auto-quit N: the dev instance quits itself so it is never left running.
         if let i = args.firstIndex(of: "--auto-quit"), i + 1 < args.count, let secs = Double(args[i + 1]) {
             autoQuit = Timer.scheduledTimer(withTimeInterval: secs, repeats: false) { _ in NSApp.terminate(nil) }
@@ -43,6 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
+    @objc func showSettings() { settings.show() }
+
     func showDoctor() {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 520),
@@ -54,7 +60,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             w.backgroundColor = .clear
             w.isReleasedWhenClosed = false
             w.delegate = self
-            w.contentViewController = NSHostingController(rootView: DoctorView(model: model, tester: tester))
+            w.contentViewController = NSHostingController(rootView: Scaled { [model, tester, weak self] in
+                DoctorView(model: model!, tester: tester) { self?.showSettings() }
+            })
             w.setContentSize(NSSize(width: 620, height: 520))
             w.center()
             w.setFrameAutosaveName("AudioDoctorWindow")

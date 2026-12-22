@@ -28,6 +28,10 @@ enum Capture {
             live.append(("tab-\(name)", AnyView(TabProbe(model: model, tester: tester, tab: tab)), 620))
         }
 
+        for p in SettingsView.pages {
+            live.append(("settings-\(p.id)", AnyView(SettingsView(model: model, fixed: p.id).frame(width: 720.pt, height: 560.pt)), 720.pt))
+        }
+
         // Before the first read: a model that was never started has no snapshot.
         let fresh = DoctorModel(observeOnly: true)
         let checking: [Item] = [
@@ -88,7 +92,7 @@ enum Capture {
         for (name, view, width) in items {
             for dark in [false, true] {
                 // cacheDisplay captures the view alone, so it needs its own backdrop.
-                let host = NSHostingView(rootView: view
+                let host = NSHostingView(rootView: Scaled { view }
                     .background(Color(nsColor: .windowBackgroundColor))
                     .environment(\.colorScheme, dark ? .dark : .light))
                 if let width { host.frame.size.width = width }
@@ -130,7 +134,6 @@ private struct TabProbe: View {
             case .priority: PriorityTab(model: model)
             case .devices: DevicesTab(model: model)
             case .activity: ActivityTab(model: model)
-            case .settings: SettingsTab(model: model)
             }
         }
         .padding(16)

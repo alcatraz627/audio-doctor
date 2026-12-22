@@ -106,8 +106,8 @@ struct GraphLayout {
     private var links: [(from: String, to: String, kind: GraphEdge.Kind)] = []
     let compact: Bool
 
-    var nodeH: CGFloat { compact ? 34 : 44 }
-    var gap: CGFloat { compact ? 6 : 8 }
+    var nodeH: CGFloat { compact ? 34.pt : 44.pt }
+    var gap: CGFloat { compact ? 6.pt : 8.pt }
     var rows: Int { max(mics.count, middle.count, speakers.count, 1) }
     var height: CGFloat { CGFloat(rows) * nodeH + CGFloat(rows - 1) * gap + 4 }
 
@@ -196,8 +196,8 @@ struct GraphLayout {
     /// Positions for every node and edge at this size.
     func placed(in size: CGSize) -> (nodes: [GraphNode], edges: [GraphEdge], signature: String) {
         let usable = size.width
-        let sideW = compact ? min(96, usable * 0.3) : min(250, usable * 0.36)
-        let midW = compact ? min(104, usable * 0.32) : min(190, usable * 0.24)
+        let sideW = compact ? min(96.pt, usable * 0.3) : min(250.pt, usable * 0.36)
+        let midW = compact ? min(104.pt, usable * 0.32) : min(190.pt, usable * 0.24)
         let xs = [sideW / 2, size.width / 2, size.width - sideW / 2]
         let widths = [sideW, midW, sideW]
 
@@ -234,37 +234,37 @@ struct GraphNodeView: View {
 
     var body: some View {
         let dim = (node.kind == .mic || node.kind == .speaker) && !node.inUse && !node.active
-        HStack(spacing: compact ? 6 : 9) {
+        HStack(spacing: compact ? 6.pt : 9.pt) {
             ZStack {
                 Circle().fill(iconFill)
                 Image(systemName: node.symbol)
-                    .font(.system(size: compact ? 10 : 12, weight: .semibold))
+                    .font(.system(size: compact ? 10.pt : 12.pt, weight: .semibold))
                     .foregroundStyle(node.inUse || node.active ? Color.white : Color.secondary)
             }
-            .frame(width: compact ? 20 : 26, height: compact ? 20 : 26)
+            .frame(width: compact ? 20.pt : 26.pt, height: compact ? 20.pt : 26.pt)
             .scaleEffect(node.active && pulse ? 1.08 : 1)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 4) {
+                HStack(spacing: 4.pt) {
                     Text(node.title)
-                        .font(.system(size: compact ? 10.5 : 12, weight: node.inUse ? .semibold : .medium, design: .rounded))
+                        .font(.system(size: compact ? 10.5.pt : 12.pt, weight: node.inUse ? .semibold : .medium, design: .rounded))
                         .lineLimit(1).minimumScaleFactor(0.75)
                     if let rank = node.rank, !compact {
-                        Text("#\(rank)").font(.system(size: 9, weight: .bold, design: .rounded)).foregroundStyle(.tertiary)
+                        Text("#\(rank)").font(.system(size: 9.pt, weight: .bold, design: .rounded)).foregroundStyle(.tertiary)
                             .hint("Number \(rank) on your list")
                     }
                 }
                 if !node.subtitle.isEmpty {
                     Text(node.callMode && !compact ? "CALL MODE · \(node.subtitle)" : node.subtitle)
-                        .font(.system(size: compact ? 9 : 10).monospacedDigit())
+                        .font(.system(size: compact ? 9.pt : 10.pt).monospacedDigit())
                         .foregroundStyle(node.callMode ? Color.red : Color.secondary)
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, compact ? 6 : 9)
+        .padding(.horizontal, compact ? 6.pt : 9.pt)
         .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: compact ? 9 : 11, style: .continuous).fill(Theme.card))
+        .background(RoundedRectangle(cornerRadius: compact ? 9.pt : 11.pt, style: .continuous).fill(Theme.card))
         .overlay(ring)
         .shadow(color: glow.opacity(node.inUse || node.active ? (pulse ? 0.35 : 0.18) : 0), radius: pulse ? 8 : 4)
         .opacity(dim ? 0.55 : 1)
@@ -284,7 +284,7 @@ struct GraphNodeView: View {
     }
 
     @ViewBuilder private var ring: some View {
-        let shape = RoundedRectangle(cornerRadius: compact ? 9 : 11, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: compact ? 9.pt : 11.pt, style: .continuous)
         if node.callMode {
             shape.strokeBorder(Color.red.opacity(0.8), lineWidth: 1.5)
         } else if node.inUse {

@@ -60,16 +60,16 @@ struct ChipButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 5.pt) {
                 if busy {
-                    ProgressView().controlSize(.mini).frame(width: 12, height: 12)
+                    ProgressView().controlSize(.mini).frame(width: 12.pt, height: 12.pt)
                 } else {
                     Image(systemName: symbol)
                 }
                 Text(title)
             }
-            .font(.system(size: 11, weight: .medium))
-            .padding(.horizontal, 9).padding(.vertical, 5)
+            .font(.system(size: 11.pt, weight: .medium))
+            .padding(.horizontal, 9.pt).padding(.vertical, 5.pt)
             .background(Capsule().fill(Color.secondary.opacity(hover ? 0.2 : 0.1)))
             .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.15)))
             .foregroundStyle(hover ? Color.primary : tint)

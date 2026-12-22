@@ -103,11 +103,11 @@ struct FormatBadge: View {
     var body: some View {
         let l = look
         Text(l.text)
-            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+            .font(.system(size: 9.5.pt, weight: .medium).monospacedDigit())
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
+            .padding(.horizontal, 5.pt)
+            .padding(.vertical, 1.pt)
             .background(Capsule().fill(l.color.opacity(l.color == .secondary ? 0.12 : 0.18)))
             .foregroundStyle(l.color)
             .hint(l.help)
@@ -123,30 +123,30 @@ struct FindingRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Theme.s) {
-            Capsule().fill(finding.severity.color).frame(width: 3).padding(.vertical, 1)
+            Capsule().fill(finding.severity.color).frame(width: 3.pt).padding(.vertical, 1.pt)
             if finding.busy {
-                ProgressView().controlSize(.small).frame(width: 16)
+                ProgressView().controlSize(.small).frame(width: 16.pt)
             } else {
                 Image(systemName: finding.severity.symbol)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13.pt))
                     .foregroundStyle(finding.severity.color)
-                    .frame(width: 16)
+                    .frame(width: 16.pt)
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 3.pt) {
                 Text(finding.title).font(Theme.title(12))
                     .fixedSize(horizontal: false, vertical: true)
                 Text(finding.detail)
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.pt))
                     .foregroundStyle(.secondary)
                     .lineLimit(compact ? 4 : nil)
                     .fixedSize(horizontal: false, vertical: true)
                 if !finding.actions.isEmpty {
-                    FlowLayout(spacing: 6, lineSpacing: 4) {
+                    FlowLayout(spacing: 6.pt, lineSpacing: 4) {
                         ForEach(Array(finding.actions.enumerated()), id: \.offset) { i, action in
                             ActionButton(action: action, primary: i == 0) { perform(action) }
                         }
                     }
-                    .padding(.top, 3)
+                    .padding(.top, 3.pt)
                 }
             }
             Spacer(minLength: 0)
@@ -165,8 +165,8 @@ struct ActionButton: View {
     var body: some View {
         Button(action: run) {
             Text(action.label)
-                .font(.system(size: 10.5, weight: .semibold))
-                .padding(.horizontal, 9).padding(.vertical, 3.5)
+                .font(.system(size: 10.5.pt, weight: .semibold))
+                .padding(.horizontal, 9.pt).padding(.vertical, 3.5.pt)
                 .background(Capsule().fill(primary ? Color.accentColor.opacity(hover ? 1 : 0.88)
                                                    : Color.secondary.opacity(hover ? 0.22 : 0.12)))
                 .foregroundStyle(primary ? Color.white : Color.primary)

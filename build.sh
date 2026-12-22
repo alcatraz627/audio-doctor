@@ -17,6 +17,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")"
+source ./sdk.sh   # an SDK the command line tools can build SwiftUI with
 
 # Vendor/ClaudeMacKit is a copy of the kit. When the kit sits beside this repo,
 # say so if the copy has drifted. A warning only: a fresh clone has no kit.
@@ -62,6 +63,7 @@ case "$mode" in
             -e 's#<string>Audio Doctor</string>#<string>Audio Doctor Dev</string>#g' \
             Resources/Info.plist > "${DEV_DIR}/Contents/Info.plist"
         bundle_icon ".build/debug/${EXEC}" "${DEV_DIR}"
+        cp -f CHANGELOG.md "${DEV_DIR}/Contents/Resources/CHANGELOG.md"
         codesign --force --sign - "${DEV_DIR}" >/dev/null 2>&1 || true
         pkill -x "${DEV_EXEC}" 2>/dev/null || true
         sleep 0.3
@@ -75,6 +77,8 @@ swift build -c release -q
 mkdir -p "${APP}/Contents/MacOS"
 cp -f ".build/release/${EXEC}" "${APP}/Contents/MacOS/${EXEC}"
 cp -f Resources/Info.plist "${APP}/Contents/Info.plist"
+mkdir -p "${APP}/Contents/Resources"
+cp -f CHANGELOG.md "${APP}/Contents/Resources/CHANGELOG.md"
 bundle_icon ".build/release/${EXEC}" "${APP}"
 codesign --force --sign - "${APP}" >/dev/null 2>&1 || true
 echo "[build] OK -> ${APP}"
