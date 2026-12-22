@@ -12,6 +12,7 @@ enum Capture {
     typealias Item = (name: String, view: AnyView, width: CGFloat?)
 
     static func run(into dir: URL, model: DoctorModel, tester: AudioTester) {
+        Bluetooth.mayAsk = false
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let tabs: [(String, DoctorView.Tab)] = DoctorView.Tab.allCases.map { ($0.rawValue.lowercased(), $0) }
         var live: [Item] = [
@@ -74,7 +75,56 @@ enum Capture {
             ({ tester.poseForCapture(mode: .playing, secondsLeft: 3) }, [testCard("test-playing")]),
             ({ tester.poseForCapture(notice: "Level test ended after 20 seconds") }, [testCard("test-notice")]),
         ]
-        runPhase(0, of: phases, into: dir)
+        runPhase(0, of: phases + posed(model: model, tester: tester), into: dir)
+    }
+
+    /// The same screens with a made-up desk behind them, and each thing the pointer can light, lit.
+    private static func posed(model: DoctorModel, tester: AudioTester) -> [(setup: () -> Void, items: [Item])] {
+        let sound = LevelMonitor(model: model, fixed: .sample)
+        func menu(_ levels: LevelMonitor) -> AnyView {
+            AnyView(MenuView(model: model, tester: tester, levels: levels, openDoctor: {}).padding(1))
+        }
+        func tab<V: View>(_ v: @autoclosure @escaping () -> V) -> AnyView { AnyView(Later { v() }.padding(16).frame(width: 620).fixedSize(horizontal: false, vertical: true)) }
+        func levels(_ spot: LevelsCard.Spot) -> AnyView {
+            AnyView(Later { LevelsCard(levels: sound, output: model.snapshot.current(.output), spot: spot) }.frame(width: 316.pt).padding(12))
+        }
+        func scene(_ name: String) -> [Item] {
+            [("\(name)-menu", menu(sound), nil), ("\(name)-hover", AnyView(HoverCard(model: model).padding(1)), nil),
+             ("\(name)-overview", tab(OverviewTab(model: model, tester: tester)), 620),
+             ("\(name)-priority", tab(PriorityTab(model: model)), 620),
+             ("\(name)-devices", tab(DevicesTab(model: model)), 620),
+             ("\(name)-activity", tab(ActivityTab(model: model)), 620)]
+        }
+        let chrome = "app-\(DoctorModel.Scene.chromePID)"
+        let bose = DoctorModel.Scene.bose
+        func row(_ d: DeviceInfo, hidden: Bool = false, hover: Bool) -> some View {
+            DeviceRow(device: d, hidden: hidden, inUse: !hidden, users: hidden ? [] : model.snapshot.clients, hover: hover) { _ in }
+        }
+        func rank(_ i: Int, _ name: String, _ symbol: String, inUse: Bool, hover: Bool) -> some View {
+            PriorityRow(index: i, name: name, symbol: symbol, connected: inUse, inUse: inUse, hidden: false, canMoveUp: i > 0,
+                        canMoveDown: true, moveUp: {}, moveDown: {}, remove: {}, hover: hover).frame(height: 32.pt)
+        }
+        return [
+            ({ tester.poseForCapture(); model.poseForCapture(.music) }, scene("music")),
+            ({ model.poseForCapture(.empty) }, scene("empty")),
+            ({ model.poseForCapture(.call) }, scene("call") + [
+                ("lit-route-app", tab(OverviewTab(model: model, tester: tester, pointed: chrome)), 620),
+                ("lit-route-device", tab(OverviewTab(model: model, tester: tester, pointed: "spk-\(bose.id)")), 620),
+                ("lit-meter", levels(.left), nil), ("lit-band", levels(.band(14)), nil), ("lit-band-lost", levels(.band(33)), nil),
+                ("lit-mic-strip", levels(.moment(60)), nil),
+                ("lit-timeline", tab(ActivityTab(model: model, pointer: 400)), 620),
+                ("lit-event", tab(ActivityTab(model: model, row: 3)), 620),
+                ("lit-rows", AnyView(Later { VStack(spacing: 4) {
+                    rank(0, "Big Bose", "headphones", inUse: true, hover: true)
+                    rank(1, "OnePlus Buds Pro 3", "earbuds", inUse: false, hover: true)
+                    rank(2, "JBL Go 3", "hifispeaker.fill", inUse: false, hover: false)
+                    Divider()
+                    row(bose, hover: true)
+                    row(DoctorModel.Scene.lg, hidden: true, hover: true)
+                    row(DoctorModel.Scene.lg, hidden: true, hover: false)
+                } }.frame(width: 250.pt).padding(16)), nil),
+            ]),
+        ]
     }
 
     private static func runPhase(_ i: Int, of phases: [(setup: () -> Void, items: [Item])], into dir: URL) {
@@ -121,6 +171,13 @@ enum Capture {
     }
 }
 
+/// Makes its view when it is drawn, by which time the made-up desk is in place.
+private struct Later<V: View>: View {
+    let make: () -> V
+    init(@ViewBuilder _ make: @escaping () -> V) { self.make = make }
+    var body: some View { make() }
+}
+
 /// One Doctor tab rendered at its natural height (no scroll view), for capture.
 private struct TabProbe: View {
     let model: DoctorModel
@@ -152,5 +209,72 @@ private struct TestProbe: View {
             .padding(16)
             .frame(width: 620)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+extension DoctorModel {
+    /// A made-up desk for pictures: devices, apps, a history and a log that agree with each other.
+    struct Scene {
+        var snapshot = AudioSnapshot()
+        var history: [HistorySample] = []
+        var log: [LogEntry] = []
+        var settings = DoctorSettings.defaults
+        var overrides: [Direction: DeviceRef] = [:]
+        var volume: Float?
+        var lastHeal: (text: String, at: Date)?
+
+        static let chromePID: Int32 = 501
+        static let bose = SelfTest.boseOut, lg = SelfTest.lg
+
+        private static func app(_ pid: Int32, _ id: String, _ name: String, out: UInt32?, mic: UInt32?) -> ClientInfo {
+            ClientInfo(pid: pid, bundleID: id, name: name, outputDeviceIDs: out.map { [$0] } ?? [], inputDeviceIDs: mic.map { [$0] } ?? [],
+                       isPlaying: out != nil, isRecording: mic != nil)
+        }
+
+        /// Music on the headset, in stereo, with the built-in mic idle.
+        static var music: Scene { make(call: false) }
+        /// A browser call that opened the headset's own mic and dropped it to call mode.
+        static var call: Scene { make(call: true) }
+        /// Nothing connected, nothing listed, nothing yet.
+        static var empty: Scene {
+            var s = Scene()
+            s.snapshot.takenAt = Date()
+            s.settings.outputOrder = []
+            s.settings.inputOrder = []
+            s.settings.hidden = []
+            return s
+        }
+
+        private static func make(call: Bool) -> Scene {
+            let t = SelfTest.self, now = Date()
+            func ago(_ m: Double) -> Date { now.addingTimeInterval(-m * 60) }
+            let music = app(502, "com.apple.Music", "Music", out: 1, mic: nil)
+            let chrome = app(chromePID, "com.google.Chrome", "Google Chrome", out: 1, mic: 2)
+            var s = Scene()
+            s.snapshot = AudioSnapshot(devices: [call ? t.boseOutCall : t.boseOut, t.boseMic, t.jblGo, t.mbpOut, t.mbpMic, t.lg, t.brio],
+                                       defaultOutputID: 1, defaultInputID: call ? 2 : 6, clients: call ? [chrome, music] : [music])
+            s.snapshot.takenAt = now
+            s.volume = 0.62
+            func sample(_ m: Double, _ out: DeviceInfo, _ mic: DeviceInfo, _ play: [String], _ rec: [String]) -> HistorySample {
+                HistorySample(at: ago(m), output: out, input: mic, playing: play, recording: rec)
+            }
+            s.history = [sample(9.2, t.mbpOut, t.mbpMic, [], []), sample(7.4, t.boseOut, t.mbpMic, [], []),
+                         sample(6.8, t.boseOut, t.mbpMic, ["Music"], []),
+                         HistorySample(at: ago(5.2), output: nil, input: nil, playing: [], recording: [], gap: true),
+                         sample(4.4, t.boseOut, t.mbpMic, ["Music"], [])]
+            if call { s.history.append(sample(2.1, t.boseOutCall, t.boseMic, ["Google Chrome", "Music"], ["Google Chrome"])) }
+            func entry(_ m: Double, _ k: LogEntry.Kind, _ text: String) -> LogEntry { LogEntry(at: ago(m), kind: k, text: text) }
+            s.log = [entry(4.4, .info, "Mac woke up; waiting 10 s for devices to settle"), entry(5.2, .info, "Mac going to sleep"),
+                     entry(6.8, .app, "Music started playing on Big Bose"),
+                     entry(7.4, .healed, "Output: MacBook Pro Speakers → Big Bose (top of your output list)"),
+                     entry(7.5, .device, "Big Bose connected"), entry(9.2, .info, "Started")]
+            if call {
+                s.log = [entry(1.4, .warning, "macOS refused to switch input to JBL Go 3"),
+                         entry(2.0, .quality, "Big Bose dropped to call mode (mono · 16 kHz)"),
+                         entry(2.1, .app, "Google Chrome started using Big Bose")] + s.log
+            }
+            s.lastHeal = ("Output: MacBook Pro Speakers → Big Bose (top of your output list)", ago(7.4))
+            return s
+        }
     }
 }

@@ -38,11 +38,11 @@ struct MenuView: View {
 
             VStack(spacing: Theme.m) {
                 RouteRow(model: model, tester: tester, direction: .output)
-                OutputVolume(model: model).padding(.leading, 30.pt)
+                OutputVolume(model: model).padding(.leading, 29.pt)
                 Divider().opacity(0.6)
                 RouteRow(model: model, tester: tester, direction: .input)
                 if tester.mode == .meter || tester.mode == .recording {
-                    LevelMeter(level: tester.level, peak: tester.peak).frame(height: 6.pt).padding(.leading, 30.pt)
+                    LevelMeter(level: tester.level, peak: tester.peak).frame(height: 7.pt).padding(.leading, 29.pt)
                         .transition(.opacity)
                 }
             }
@@ -77,9 +77,9 @@ struct MenuView: View {
         .padding(Theme.m)
         .frame(width: 340.pt)
         .environment(\.hintMedium, .line($hint))
-        .animation(.easeOut(duration: 0.18), value: tester.mode)
-        .animation(.easeOut(duration: 0.18), value: model.findings.map(\.id))
-        .animation(.easeOut(duration: 0.18), value: model.toast)
+        .animation(Motion.slow, value: tester.mode)
+        .animation(Motion.slow, value: model.findings.map(\.id))
+        .animation(Motion.slow, value: model.toast)
     }
 
     private var header: some View {
@@ -127,7 +127,7 @@ struct MenuView: View {
 
     private func restingHint(at now: Date) -> String {
         if !model.hasRead || model.slowRead { return "Checking" }
-        let secs = Int(now.timeIntervalSince(model.snapshot.takenAt))
+        let secs = Int(now.timeIntervalSince(model.readAt))
         return secs < 5 ? "Checked just now" : secs < 60 ? "Checked \(secs) s ago" : "Checked \(secs / 60) min ago"
     }
 
@@ -172,6 +172,8 @@ struct HealthLine: View {
         let issues = findings.filter { $0.severity >= .warn }.count
         HStack(spacing: 4.pt) {
             Circle().fill(checking ? Color.secondary.opacity(0.4) : worst.color).frame(width: 6.pt, height: 6.pt)
+                .shadow(color: checking ? .clear : worst.color.opacity(0.7), radius: 3)
+                .animation(Motion.slow, value: worst)
             Text(checking ? "Checking"
                  : issues == 0 ? (worst == .ok ? "Healthy" : "Working, see notes")
                  : issues == 1 ? "1 issue" : "\(issues) issues")
@@ -188,36 +190,46 @@ struct RouteRow: View {
     @ObservedObject var model: DoctorModel
     @ObservedObject var tester: AudioTester
     let direction: Direction
+    @State private var overName = false
 
     var body: some View {
         let current = model.snapshot.current(direction)
         let inUse = current.map(isInUse) ?? false
         let callMode = current.map { $0.isInCallMode || ($0.direction == .input && $0.transport.isBluetooth && inUse) } ?? false
-        HStack(alignment: .center, spacing: 8.pt) {
-            Image(systemName: current?.symbol ?? (direction == .output ? (model.hasRead ? "speaker.slash" : "speaker")
-                                                  : (model.hasRead ? "mic.slash" : "mic")))
-                .font(.system(size: 13.pt)).foregroundStyle(callMode ? Color.red : current == nil ? Color.secondary : Color.accentColor)
-                .frame(width: 22.pt)
+        HStack(alignment: .center, spacing: 7.pt) {
+            DeviceTile(symbol: current?.symbol ?? (direction == .output ? (model.hasRead ? "speaker.slash" : "speaker")
+                                                   : (model.hasRead ? "mic.slash" : "mic")),
+                       inUse: current != nil, callMode: callMode, here: current != nil, side: 22.pt)
+                .animation(Motion.slow, value: current?.id)
             VStack(alignment: .leading, spacing: 2.pt) {
                 HStack(spacing: 6.pt) {
                     Text(direction == .output ? "OUTPUT" : "INPUT")
-                        .font(.system(size: 9.pt, weight: .semibold)).foregroundStyle(.tertiary)
+                        .font(.system(size: 9.pt, weight: .semibold)).foregroundStyle(.tertiary).fixedSize()
                     if let current { FormatBadge(device: current, inUse: inUse) }
                 }
                 Button {
                     DevicePopup.show(model: model, direction: direction)
                 } label: {
                     HStack(spacing: 4.pt) {
+                        // A new device rises into the place of the old one.
                         Text(current?.name ?? (model.hasRead ? "None" : "Checking")).font(.system(size: 12.5.pt, weight: .semibold)).lineLimit(1)
+                            .id(current?.id)
+                            .transition(Motion.still ? .opacity : .push(from: .bottom))
                         if model.overrides[direction] != nil {
                             Image(systemName: "pin.fill").font(.system(size: 8.pt)).foregroundStyle(.orange)
                                 .hint("Pinned by you (undo with Back to automatic)")
                         }
                         Image(systemName: "chevron.down").font(.system(size: 8.pt, weight: .bold)).foregroundStyle(.secondary)
+                            .offset(y: overName && !model.observeOnly && !Motion.still ? 1.5.pt : 0)
                     }
+                    .clipped()
+                    .animation(Motion.slow, value: current?.id)
+                    .padding(.vertical, 1.pt)
+                    .wash(overName && !model.observeOnly, reach: 5.pt)
                     .contentShape(Rectangle())
+                    .onHover { overName = $0 }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
                 .disabled(model.observeOnly)
                 .hint(model.observeOnly ? "Observe-only: picking is off"
                       : "Choose \(direction == .output ? "an output" : "an input") device")
@@ -399,9 +411,10 @@ struct IconButton: View {
             .background(RoundedRectangle(cornerRadius: 5.pt).fill(Color.secondary.opacity(hover && enabled ? 0.18 : 0)))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(depth: 0.88))
         .foregroundStyle(!enabled ? Color.secondary.opacity(0.35) : hover ? Color.primary : Color.secondary)
         .onHover { hover = $0 }
+        .animation(Motion.fast, value: hover)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityAddTraits(.isButton)
@@ -414,43 +427,35 @@ struct VolumeSlider: View {
     let muted: Bool
     let enabled: Bool
     let set: (Float) -> Void
+    @State private var hover = false
 
     var body: some View {
         HStack(spacing: 6.pt) {
-            Image(systemName: muted ? "speaker.slash.fill" : "speaker.fill").font(.system(size: 9.pt))
-                .foregroundStyle(muted ? Color.orange : Color.secondary.opacity(0.6))
+            // The waves fill as the volume rises, all in one width so the slider never shifts.
+            Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.3.fill", variableValue: Double(value))
+                .font(.system(size: 10.pt))
+                .foregroundStyle(muted ? Color.orange : hover ? Color.primary : Color.secondary)
+                .frame(width: 16.pt, alignment: .leading)
             Slider(value: Binding(get: { Double(value) }, set: { set(Float($0)) }), in: 0...1)
                 .controlSize(.mini).disabled(!enabled)
                 .opacity(muted ? 0.45 : 1)
             Text(muted ? "Muted" : "\(Int((value * 100).rounded()))%")
-                .font(.system(size: 10.pt).monospacedDigit()).foregroundStyle(muted ? Color.orange : Color.secondary)
+                .font(.system(size: 10.pt, weight: hover ? .semibold : .regular).monospacedDigit())
+                .foregroundStyle(muted ? Color.orange : hover ? Color.primary : Color.secondary)
                 .frame(width: 38.pt, alignment: .trailing)
         }
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
         .hint(!enabled ? "Observe-only: nothing changes this session" : muted ? "Output is muted" : "Output volume")
     }
 }
 
-/// A horizontal mic level bar with a peak tick, green to orange to red.
+/// The mic test's level, drawn as the Levels card draws its own.
 struct LevelMeter: View {
     let level: Float
     let peak: Float
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.secondary.opacity(0.15))
-                Capsule()
-                    .fill(LinearGradient(colors: [.green, .green, .yellow, .orange, .red], startPoint: .leading, endPoint: .trailing))
-                    .mask(alignment: .leading) {
-                        Capsule().frame(width: geo.size.width * CGFloat(level))
-                    }
-                    .animation(.linear(duration: 0.08), value: level)
-                if peak > 0.01 {
-                    Rectangle().fill(Color.primary.opacity(0.7))
-                        .frame(width: 2.pt)
-                        .offset(x: max(0, geo.size.width * CGFloat(peak) - 1))
-                }
-            }
-        }
+        SegmentMeter(level: level, peak: peak).accessibilityLabel("Mic level")
     }
 }

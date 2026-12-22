@@ -66,7 +66,7 @@ struct ChipButton: View {
                 } else {
                     Image(systemName: symbol)
                 }
-                Text(title)
+                Text(title).lineLimit(1).fixedSize()
             }
             .font(.system(size: 11.pt, weight: .medium))
             .padding(.horizontal, 9.pt).padding(.vertical, 5.pt)
@@ -75,14 +75,15 @@ struct ChipButton: View {
             .foregroundStyle(hover ? Color.primary : tint)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         // A plain-styled button with a custom label can show VoiceOver a group and no name,
         // so the chip is one leaf element that is a button and carries its title.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("chip-" + symbol)
-        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+        .onHover { hover = $0 }
+        .animation(Motion.fast, value: hover)
         .hint(help)
     }
 }

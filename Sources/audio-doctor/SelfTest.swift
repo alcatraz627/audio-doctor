@@ -263,6 +263,44 @@ enum SelfTest {
               == "Full range: 48 kHz stereo. The mic meter starts when an app uses the mic.",
               "summary outside a call")
 
+        check(Levels.db(unit: Levels.unit(db: -18)) == -18 && Levels.db(unit: Levels.unit(db: -40, floor: -90), floor: -90) == -40,
+              "a bar's height reads back as the loudness it was drawn from")
+        check((0..<Levels.bandCount).allSatisfy { Levels.bandEdges()[$0] < Levels.bandHz($0) && Levels.bandHz($0) < Levels.bandEdges()[$0 + 1] },
+              "each spectrum bar is named by a pitch inside it")
+
+        // A read that found nothing new must not redraw the screens
+        var again = meterSnap
+        again.takenAt = now
+        check(again.sameContent(as: meterSnap), "the same desk read later is the same desk")
+        again.clients = []
+        check(!again.sameContent(as: meterSnap), "an app going quiet is a change")
+
+        // The route under the pointer
+        MainActor.assumeIsolated {
+            var desk = AudioSnapshot(devices: [boseOut, mbpMic, brio, mbpOut], defaultOutputID: 1, defaultInputID: 6,
+                                     clients: [ClientInfo(pid: 7, bundleID: nil, name: "Zoom", outputDeviceIDs: [1], inputDeviceIDs: [6],
+                                                          isPlaying: true, isRecording: true)])
+            desk.takenAt = now
+            let g = GraphLayout(desk, settings: s, compact: false)
+            let through = g.route(through: "spk-\(boseOut.id)")
+            check(through?.nodes == ["spk-\(boseOut.id)", "app-7", "mic-\(mbpMic.id)"] && through?.edges.count == 2,
+                  "pointing at a speaker lights its app and that app's mic, and nothing else")
+            check(g.route(through: "gone") == nil && g.words(for: "gone") == nil, "a box that has left lights nothing")
+            check(g.words(for: "app-7") == "MacBook Pro Microphone  →  Zoom  →  Big Bose", "an app's route reads from mic to speaker")
+
+            // The timeline, on good history and on none
+            let scale = TimeScale(end: now, minutes: 10)
+            check(TimelineLane.build([], scale: scale, most: 5).allSatisfy(\.bars.isEmpty), "no history draws two empty lanes")
+            let past = [HistorySample(at: now.addingTimeInterval(-3_600), output: boseOut, input: nil, playing: ["Zoom"], recording: []),
+                        HistorySample(at: now.addingTimeInterval(-60), output: boseOutCall, input: boseMic, playing: ["Zoom"], recording: ["Zoom"])]
+            let lanes = TimelineLane.build(past, scale: scale, most: 5)
+            check(lanes[0].bars.map(\.striped) == [false, true] && lanes[0].bars[0].start == scale.start,
+                  "a bar that began before the picture starts at its edge, and call mode is its own bar")
+            check(lanes[1].bars.count == 1 && lanes.last?.label == "Zoom", "a missing mic leaves a hole, and an app gets a lane")
+            check(scale.x(now.addingTimeInterval(-700), 100) == nil && scale.date(250, 100) == now, "a moment outside the picture has no place on it")
+            check(ActivityTimeline.color(for: "Big Bose") != ActivityTimeline.color(for: "MacBook Pro Speakers"), "two devices get two colours")
+        }
+
         // Learning UIDs and following renames
         var learner = s
         _ = learner.learn(from: [boseOut, mbpOut])

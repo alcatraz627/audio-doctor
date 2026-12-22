@@ -75,13 +75,21 @@ struct Card<Content: View>: View {
 struct OverviewTab: View {
     @ObservedObject var model: DoctorModel
     @ObservedObject var tester: AudioTester
+    /// The box of the route under the pointer, here or in the card above it.
+    @State private var pointed: String?
+
+    init(model: DoctorModel, tester: AudioTester, pointed: String? = nil) {
+        self.model = model
+        self.tester = tester
+        _pointed = State(initialValue: pointed)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.m) {
             if model.readStuck {
                 Banner(symbol: "exclamationmark.triangle", text: DoctorModel.stuckReadAdvice, tint: .orange)
             }
-            HeroCard(model: model)
+            HeroCard(model: model, pointed: $pointed)
             let notes = model.findings.filter { $0.id != "ok" }
             if !notes.isEmpty {
                 VStack(alignment: .leading, spacing: Theme.m) {
@@ -91,12 +99,15 @@ struct OverviewTab: View {
                 }
                 .card(padding: Theme.l)
             }
+            let words = pointed.flatMap { GraphLayout(model.snapshot, settings: model.settings, compact: false).words(for: $0) }
             Card(title: "Routing", trailing: AnyView(
-                Text("mic  →  app  →  speaker").font(Theme.small).foregroundStyle(.tertiary))) {
-                RouteGraph(snapshot: model.snapshot, settings: model.settings)
+                Text(words ?? "mic  →  app  →  speaker").font(Theme.small).lineLimit(1)
+                    .foregroundStyle(words == nil ? .tertiary : .primary))) {
+                RouteGraph(snapshot: model.snapshot, settings: model.settings, pointed: $pointed)
             }
             TestCard(model: model, tester: tester)
         }
+        .animation(Motion.slow, value: model.findings.map(\.id))
     }
 }
 
@@ -104,6 +115,8 @@ struct OverviewTab: View {
 /// use on the right, each with the reason it's the one in use.
 struct HeroCard: View {
     @ObservedObject var model: DoctorModel
+    @Binding var pointed: String?
+    @State private var beat = 0
 
     var body: some View {
         let worst = Diagnosis.worst(model.findings)
@@ -117,7 +130,18 @@ struct HeroCard: View {
                         .frame(width: 44.pt, height: 44.pt)
                     Image(systemName: checking ? "questionmark" : worst == .ok ? "checkmark" : worst == .bad ? "xmark" : "exclamationmark")
                         .font(.system(size: 19.pt, weight: .bold)).foregroundStyle(checking ? Color.secondary : Color.white)
+                        .contentTransition(.symbolEffect(.replace))
                 }
+                .shadow(color: checking ? .clear : (worst == .ok ? Theme.teal : worst.color).opacity(0.45), radius: 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // The trace runs out of the state to the edge of the column.
+                .overlay(alignment: .trailing) {
+                    if !checking {
+                        PulseTrace(severity: worst, beat: beat).frame(width: 74.pt, height: 34.pt).accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onHover { if $0 { beat += 1 } }
                 .hint(checking ? nil : worst > .ok ? model.findings.first(where: { $0.severity == worst })?.title : "Audio looks healthy")
                 Text(checking ? "Checking" : issues == 0 ? (worst == .ok ? "Healthy" : "Working") : issues == 1 ? "1 issue" : "\(issues) issues")
                     .font(Theme.title(20))
@@ -131,10 +155,19 @@ struct HeroCard: View {
                 }
             }
             .frame(width: 130.pt, alignment: .leading)
+            .animation(Motion.slow, value: worst)
             VStack(spacing: Theme.s) {
                 ForEach(Direction.allCases, id: \.self) { d in
-                    DeviceSummary(direction: d, device: model.snapshot.current(d), why: model.explanations[d] ?? "",
-                                  pinned: model.overrides[d] != nil, checking: checking)
+                    let device = model.snapshot.current(d)
+                    let node = device.map { (d == .output ? "spk-" : "mic-") + $0.id }
+                    DeviceSummary(direction: d, device: device, why: model.explanations[d] ?? "",
+                                  pinned: model.overrides[d] != nil, checking: checking,
+                                  volume: d == .output && model.outputVolumeSettable && !model.outputMuted ? model.outputVolume : nil,
+                                  lit: node != nil && pointed == node)
+                        // The same device lights up in the route below.
+                        .onHover { inside in
+                            if inside { pointed = node } else if pointed == node { pointed = nil }
+                        }
                 }
             }
         }
@@ -149,16 +182,14 @@ struct DeviceSummary: View {
     let why: String
     let pinned: Bool
     var checking = false
+    var volume: Float?
+    var lit = false
 
     var body: some View {
         HStack(alignment: .top, spacing: Theme.m) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9.pt, style: .continuous)
-                    .fill(device?.isInCallMode == true ? AnyShapeStyle(Color.red) : device == nil ? AnyShapeStyle(Theme.well) : AnyShapeStyle(Theme.brand))
-                Image(systemName: device?.symbol ?? "questionmark").font(.system(size: 14.pt, weight: .semibold))
-                    .foregroundStyle(device == nil ? Color.secondary : Color.white)
-            }
-            .frame(width: 34.pt, height: 34.pt)
+            DeviceTile(symbol: device?.symbol ?? "questionmark", inUse: device != nil, callMode: device?.isInCallMode == true,
+                       here: device != nil, side: 36.pt)
+                .scaleEffect(lit && !Motion.still ? 1.06 : 1)
             VStack(alignment: .leading, spacing: 2.pt) {
                 HStack(spacing: 6.pt) {
                     Text(direction.label.uppercased()).sectionLabel()
@@ -166,16 +197,29 @@ struct DeviceSummary: View {
                     if pinned {
                         Image(systemName: "pin.fill").font(.system(size: 8.pt)).foregroundStyle(.orange).hint("Pinned by you")
                     }
+                    Spacer(minLength: 0)
+                    if let volume {
+                        Image(systemName: "speaker.wave.3.fill", variableValue: Double(volume)).font(.system(size: 9.pt))
+                        Text("\(Int((volume * 100).rounded()))%").font(Theme.mono)
+                    }
                 }
+                .foregroundStyle(.secondary)
                 Text(device?.name ?? (checking ? "Checking" : "None")).font(Theme.title(13)).lineLimit(1)
+                    .id(device?.id)
+                    .transition(Motion.still ? .opacity : .push(from: .bottom))
                     .hint(device?.name)
                 Text(why).font(Theme.small).foregroundStyle(.secondary).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
+            .clipped()
         }
         .padding(Theme.s)
-        .background(RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous).fill(Theme.well.opacity(0.6)))
+        .background(RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous).fill(Theme.well.opacity(lit ? 1 : 0.6)))
+        .overlay(RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous)
+            .strokeBorder(device?.isInCallMode == true ? Color.red : Theme.teal, lineWidth: 1).opacity(lit ? 0.7 : 0))
+        .contentShape(Rectangle())
+        .animation(Motion.fast, value: lit)
+        .animation(Motion.slow, value: device?.id)
     }
 }
 
@@ -213,7 +257,7 @@ struct TestCard: View {
             HStack(alignment: .top, spacing: 16.pt) {
                 VStack(alignment: .leading, spacing: 6.pt) {
                     Text("Speakers: \(output?.name ?? (model.hasRead ? "none" : "checking"))").font(.system(size: 11.pt)).foregroundStyle(.secondary).lineLimit(1)
-                    HStack(spacing: 6.pt) {
+                    FlowLayout(spacing: 6.pt, lineSpacing: 6.pt) {
                         let both = tester.checkingStereo
                         let left = !both && tester.mode == .tone(.left)
                         let right = !both && tester.mode == .tone(.right)
@@ -263,7 +307,7 @@ struct TestCard: View {
             StereoQuestion(model: model, tester: tester)
             TestProblem(tester: tester)
         }
-        .animation(.easeOut(duration: 0.15), value: tester.mode)
+        .animation(Motion.fast, value: tester.mode)
     }
 }
 
@@ -281,12 +325,20 @@ struct EarIndicator: View {
     }
 
     private func ear(_ s: String, lit: Bool) -> some View {
-        Text(s).font(.system(size: 10.pt, weight: .bold))
-            .frame(width: 20.pt, height: 20.pt)
-            .background(Circle().fill(lit ? Color.accentColor : Color.secondary.opacity(0.15)))
-            .foregroundStyle(lit ? Color.white : Color.secondary)
-            .scaleEffect(lit ? 1.15 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: lit)
+        let waves = Image(systemName: s == "L" ? "wave.3.left" : "wave.3.right")
+            .font(.system(size: 11.pt, weight: .semibold))
+            .foregroundStyle(lit ? AnyShapeStyle(Theme.teal) : AnyShapeStyle(.quaternary))
+            .symbolEffect(.variableColor.iterative, isActive: lit && !Motion.still)
+        return HStack(spacing: 4.pt) {
+            if s == "L" { waves }
+            Text(s).font(.system(size: 10.pt, weight: .bold))
+                .frame(width: 20.pt, height: 20.pt)
+                .background(Circle().fill(lit ? AnyShapeStyle(Theme.brand) : AnyShapeStyle(Color.secondary.opacity(0.15))))
+                .foregroundStyle(lit ? Color.white : Color.secondary)
+                .scaleEffect(lit && !Motion.still ? 1.15 : 1)
+            if s == "R" { waves }
+        }
+        .animation(Motion.move, value: lit)
     }
 }
 
@@ -310,11 +362,15 @@ struct PriorityTab: View {
 struct OrderList: View {
     @ObservedObject var model: DoctorModel
     let direction: Direction
-    static let rowH: CGFloat = 30
+    static var rowH: CGFloat { 32.pt }
 
     private var refs: [DeviceRef] { model.settings.order(direction) }
 
     var body: some View {
+        list.task { pairedNames = await Bluetooth.pairedNames() }
+    }
+
+    private var list: some View {
         Card(title: direction.label, trailing: AnyView(addMenu)) {
             // A List gives drag-to-reorder for free; sizing it to its rows avoids empty filler.
             List {
@@ -328,7 +384,15 @@ struct OrderList: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .scrollDisabled(true)
+            .environment(\.defaultMinListRowHeight, 10)
             .frame(height: CGFloat(max(refs.count, 1)) * Self.rowH + 4)
+            // A List keeps a margin of its own; the names need that room.
+            .padding(.horizontal, -10.pt)
+            .overlay {
+                if refs.isEmpty {
+                    Label("Nothing on this list", systemImage: "list.number").font(.system(size: 11.pt)).foregroundStyle(.tertiary)
+                }
+            }
             if let r = removed {
                 HStack(spacing: 6.pt) {
                     Text("Removed \(r.ref.name)").font(.system(size: 10.5.pt)).foregroundStyle(.secondary)
@@ -350,6 +414,7 @@ struct OrderList: View {
     }
 
     @State private var removed: (ref: DeviceRef, index: Int)?
+    @State private var pairedNames: [String] = []
 
     private func row(_ i: Int, _ ref: DeviceRef) -> some View {
         let live = model.snapshot.devices(direction).first(where: ref.matches)
@@ -363,14 +428,14 @@ struct OrderList: View {
             noteHelp = "\(matches) connected devices fit this entry"
         } else if direction == .input, model.settings.avoidCallMode, let dev = live,
                   let out = model.snapshot.current(.output), out.transport.isBluetooth, dev.isSameHardware(as: out) {
-            note = "skipped: keeps \(out.name) in stereo"
+            note = "skipped for stereo"
             noteHelp = "Its mic is skipped so the headset stays in stereo"
         }
-        return PriorityRow(index: i, name: ref.name, connected: live != nil, inUse: isCurrent, hidden: hidden, note: note,
+        return PriorityRow(index: i, name: ref.name, symbol: ref.symbol(direction, live: live), callMode: live?.isInCallMode == true, connected: live != nil, inUse: isCurrent, hidden: hidden, note: note,
                            noteHelp: noteHelp,
                            canMoveUp: i > 0, canMoveDown: i < refs.count - 1,
                            moveUp: { move(i, by: -1) }, moveDown: { move(i, by: 1) }, remove: { remove(i) })
-            .frame(height: Self.rowH - 4)
+            .frame(height: Self.rowH)
             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             .listRowSeparator(.hidden)
     }
@@ -378,7 +443,7 @@ struct OrderList: View {
     private var addMenu: some View {
         let listed = Set(refs.map(\.name))
         let live = model.snapshot.devices(direction).filter { !listed.contains($0.name) && !model.isHidden($0) }
-        let paired = Bluetooth.pairedNames().filter { n in !listed.contains(n) && !live.contains { $0.name == n } }
+        let paired = pairedNames.filter { n in !listed.contains(n) && !live.contains { $0.name == n } }
         return Menu {
             if !live.isEmpty {
                 Section("Connected") { ForEach(live) { d in Button(d.name) { append(DeviceRef(d)) } } }
@@ -402,18 +467,18 @@ struct OrderList: View {
         let j = i + delta
         guard r.indices.contains(j) else { return }
         r.swapAt(i, j)
-        withAnimation(.easeOut(duration: 0.15)) { model.settings.setOrder(direction, r) }
+        withAnimation(Motion.move) { model.settings.setOrder(direction, r) }
     }
 
     private func remove(_ i: Int) {
         var r = refs
         let gone = r.remove(at: i)
-        withAnimation(.easeOut(duration: 0.15)) {
+        withAnimation(Motion.move) {
             model.settings.setOrder(direction, r)
             removed = (gone, i)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-            if removed?.ref == gone { withAnimation { removed = nil } }
+            if removed?.ref == gone { withAnimation(Motion.slow) { removed = nil } }
         }
     }
 
@@ -422,11 +487,14 @@ struct OrderList: View {
     }
 }
 
-/// One entry in a preference list. Reorder and remove controls appear on
-/// hover so the device name keeps the full width the rest of the time.
+/// One entry in a preference list. The one in use is lit, and what is not
+/// connected steps back. Reorder and remove controls slide over the end of the
+/// row under the pointer, so the name keeps its width and never moves.
 struct PriorityRow: View {
     let index: Int
     let name: String
+    let symbol: String
+    var callMode = false
     let connected: Bool
     let inUse: Bool
     let hidden: Bool
@@ -439,53 +507,74 @@ struct PriorityRow: View {
     let remove: () -> Void
     @State private var hover = false
 
+    init(index: Int, name: String, symbol: String, callMode: Bool = false, connected: Bool, inUse: Bool, hidden: Bool,
+         note: String? = nil, noteHelp: String? = nil, canMoveUp: Bool, canMoveDown: Bool, moveUp: @escaping () -> Void,
+         moveDown: @escaping () -> Void, remove: @escaping () -> Void, hover: Bool = false) {
+        (self.index, self.name, self.symbol, self.callMode) = (index, name, symbol, callMode)
+        (self.connected, self.inUse, self.hidden, self.note, self.noteHelp) = (connected, inUse, hidden, note, noteHelp)
+        (self.canMoveUp, self.canMoveDown) = (canMoveUp, canMoveDown)
+        (self.moveUp, self.moveDown, self.remove) = (moveUp, moveDown, remove)
+        _hover = State(initialValue: hover)
+    }
+
     var body: some View {
-        HStack(spacing: 6.pt) {
-            Text("\(index + 1)").font(.system(size: 10.pt).monospacedDigit()).foregroundStyle(.tertiary).frame(width: 12.pt)
+        HStack(spacing: 7.pt) {
+            Text("\(index + 1)").font(.system(size: 10.pt, weight: inUse ? .bold : .regular, design: .rounded).monospacedDigit())
+                .foregroundStyle(inUse ? AnyShapeStyle(callMode ? Color.red : Theme.teal) : AnyShapeStyle(.tertiary)).frame(width: 11.pt)
                 .hint("Number \(index + 1) on your list")
-            Circle().fill(connected ? Color.green : Color.secondary.opacity(0.3)).frame(width: 6.pt, height: 6.pt)
+            DeviceTile(symbol: symbol, inUse: inUse, callMode: callMode && inUse, here: connected, side: 22.pt)
+                .overlay(alignment: .bottomTrailing) {
+                    Circle().fill(connected ? Color.green : Color.secondary).frame(width: 6.pt, height: 6.pt)
+                        .overlay(Circle().strokeBorder(Theme.card, lineWidth: 1))
+                        .offset(x: 2, y: 2)
+                }
                 .hint(connected ? "Connected" : "Not connected")
             Text(name).font(.system(size: 12.pt, weight: inUse ? .semibold : .regular))
                 .foregroundStyle(connected && !hidden ? .primary : .secondary).lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .layoutPriority(1)
                 .hint(name)
             if hidden {
                 Image(systemName: "eye.slash").font(.system(size: 9.pt)).foregroundStyle(.orange)
                     .hint("Hidden, so never chosen")
             }
             Spacer(minLength: 2.pt)
-            // Status and controls share one fixed slot and crossfade, so the name never reflows on hover.
-            ZStack(alignment: .trailing) {
-                Group {
-                    if let note {
-                        Text(note).foregroundStyle(.orange).hint(noteHelp)
-                    } else if inUse {
-                        Text("IN USE").font(.system(size: 8.pt, weight: .bold))
-                            .padding(.horizontal, 5.pt).padding(.vertical, 2.pt)
-                            .background(Capsule().fill(Theme.teal.opacity(0.2)))
-                            .foregroundStyle(Theme.teal)
-                    } else if !connected {
-                        Text("offline").foregroundStyle(.tertiary)
-                    }
+            Group {
+                if let note {
+                    Text(note).foregroundStyle(.orange).hint(noteHelp)
+                } else if inUse {
+                    Text("IN USE").font(.system(size: 8.pt, weight: .bold)).foregroundStyle(callMode ? Color.red : Theme.teal)
+                } else if !connected {
+                    Text("offline").foregroundStyle(.tertiary)
                 }
-                .font(.system(size: 9.5.pt)).lineLimit(1)
-                .opacity(hover ? 0 : 1)
-                HStack(spacing: 0) {
-                    IconButton(symbol: "arrow.up", label: "Move \(name) up", help: canMoveUp ? "Move up" : "Already first",
-                               size: 9.pt, action: moveUp).disabled(!canMoveUp)
-                    IconButton(symbol: "arrow.down", label: "Move \(name) down", help: canMoveDown ? "Move down" : "Already last",
-                               size: 9.pt, action: moveDown).disabled(!canMoveDown)
-                    IconButton(symbol: "xmark", label: "Remove \(name) from list", help: "Remove from list",
-                               size: 9.pt, action: remove)
-                }
-                .opacity(hover ? 1 : 0)
-                .allowsHitTesting(hover)
             }
-            .frame(width: 66.pt, alignment: .trailing)
+            .font(.system(size: 9.5.pt)).lineLimit(1)
+            .opacity(hover ? 0 : 1)
+        }
+        .padding(.horizontal, 5.pt)
+        .frame(maxHeight: .infinity)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous)
+            if inUse { shape.fill((callMode ? Color.red : Theme.teal).opacity(hover ? 0.2 : 0.12)) } else { shape.fill(Theme.well.opacity(hover ? 1 : 0)) }
+        }
+        .overlay(alignment: .trailing) {
+            HStack(spacing: 0) {
+                IconButton(symbol: "arrow.up", label: "Move \(name) up", help: canMoveUp ? "Move up" : "Already first",
+                           size: 9.pt, action: moveUp).disabled(!canMoveUp)
+                IconButton(symbol: "arrow.down", label: "Move \(name) down", help: canMoveDown ? "Move down" : "Already last",
+                           size: 9.pt, action: moveDown).disabled(!canMoveDown)
+                IconButton(symbol: "xmark", label: "Remove \(name) from list", help: "Remove from list",
+                           size: 9.pt, action: remove)
+            }
+            .padding(.horizontal, 3.pt).padding(.vertical, 1.pt)
+            .background(Capsule().fill(Theme.surface).shadow(color: .black.opacity(0.15), radius: 2, y: 1))
+            .padding(.trailing, 4.pt)
+            .offset(x: hover || Motion.still ? 0 : 8.pt)
+            .opacity(hover ? 1 : 0)
+            .allowsHitTesting(hover)
         }
         .contentShape(Rectangle())
-        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+        .onHover { hover = $0 }
+        .animation(Motion.fast, value: hover)
+        .animation(Motion.slow, value: inUse)
     }
 }
 
@@ -501,9 +590,19 @@ struct DevicesTab: View {
             HStack(alignment: .top, spacing: 12.pt) {
                 ForEach(Direction.allCases, id: \.self) { d in
                     Card(title: d.label) {
-                        VStack(spacing: 6.pt) {
-                            ForEach(model.snapshot.devices(d)) { dev in deviceRow(dev) }
+                        VStack(spacing: 4.pt) {
+                            ForEach(model.snapshot.devices(d)) { dev in
+                                DeviceRow(device: dev, hidden: model.isHidden(dev), inUse: model.snapshot.current(d)?.id == dev.id,
+                                          users: users(of: dev)) { model.setHidden(dev, $0) }
+                                    .transition(.opacity)
+                            }
+                            if model.snapshot.devices(d).isEmpty {
+                                Label(d == .output ? "Nothing to play on" : "No mic", systemImage: d == .output ? "speaker.slash" : "mic.slash")
+                                    .font(.system(size: 11.pt)).foregroundStyle(.tertiary)
+                                    .frame(maxWidth: .infinity, minHeight: 60.pt)
+                            }
                         }
+                        .animation(Motion.move, value: model.snapshot.devices(d).map(\.id))
                     }
                 }
             }
@@ -523,36 +622,88 @@ struct DevicesTab: View {
         }
     }
 
-    private func deviceRow(_ d: DeviceInfo) -> some View {
-        let hidden = model.isHidden(d)
-        return HStack(spacing: 8.pt) {
-            Image(systemName: d.symbol).frame(width: 18.pt).foregroundStyle(hidden ? .tertiary : .secondary)
-            VStack(alignment: .leading, spacing: 1.pt) {
-                Text(d.name).font(.system(size: 12.pt)).lineLimit(1).foregroundStyle(hidden ? .secondary : .primary)
-                    .hint("\(d.name)\nUID: \(d.uid)")
+    /// The apps playing to or recording from this device right now.
+    private func users(of d: DeviceInfo) -> [ClientInfo] {
+        model.snapshot.clients.filter {
+            d.direction == .output ? $0.isPlaying && $0.outputDeviceIDs.contains(d.objectID)
+                : $0.isRecording && $0.inputDeviceIDs.contains(d.objectID)
+        }
+    }
+}
+
+/// One connected device: what it is, how much of what you can hear it carries,
+/// which apps are on it, and whether it is offered.
+struct DeviceRow: View {
+    let device: DeviceInfo
+    let hidden: Bool
+    let inUse: Bool
+    let users: [ClientInfo]
+    let hide: (Bool) -> Void
+    @State private var hover = false
+
+    init(device: DeviceInfo, hidden: Bool, inUse: Bool, users: [ClientInfo], hover: Bool = false, hide: @escaping (Bool) -> Void) {
+        (self.device, self.hidden, self.inUse, self.users, self.hide) = (device, hidden, inUse, users, hide)
+        _hover = State(initialValue: hover)
+    }
+
+    /// The highest pitch this format can carry, out of the 20 kHz an ear can hear.
+    private var top: Double { min(Levels.highHz, device.sampleRate / 2) }
+
+    var body: some View {
+        HStack(spacing: 9.pt) {
+            DeviceTile(symbol: device.symbol, inUse: inUse, callMode: device.isInCallMode, here: !hidden, side: 28.pt)
+            VStack(alignment: .leading, spacing: 2.pt) {
                 HStack(spacing: 5.pt) {
-                    if model.snapshot.current(d.direction)?.id == d.id {
-                        Text("IN USE").font(.system(size: 8.pt, weight: .bold)).foregroundStyle(Color.accentColor)
+                    Text(device.name).font(.system(size: 12.pt, weight: inUse ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.9)
+                        .foregroundStyle(hidden ? .secondary : .primary)
+                        .hint("\(device.name)\nUID: \(device.uid)")
+                    ForEach(users.prefix(2)) { u in
+                        if let icon = AppIcon.image(for: u) {
+                            Image(nsImage: icon).resizable().frame(width: 13.pt, height: 13.pt).hint(u.name)
+                        }
                     }
-                    Text("\(d.transport.label) · \(d.formatLabel)").font(.system(size: 9.5.pt)).foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .hint("\(d.transport.label), \(d.formatLabel)")
                 }
+                // The line under the name says the format, or, under the pointer, what that means for the ear.
+                ZStack(alignment: .leading) {
+                    Text("\(device.transport.label) · \(device.formatLabel)").opacity(hover ? 0 : 1)
+                    Text(top > 0 ? "carries up to \(Levels.khz(top)) kHz" : "format unknown").opacity(hover ? 1 : 0)
+                }
+                .font(.system(size: 9.5.pt)).foregroundStyle(device.isInCallMode ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                .lineLimit(1).minimumScaleFactor(0.85)
+                Capsule().fill(Theme.well)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { g in
+                            Capsule().fill(device.isInCallMode ? AnyShapeStyle(Color.red) : AnyShapeStyle(Theme.brand))
+                                .frame(width: g.size.width * CGFloat(top / Levels.highHz))
+                                .opacity(hidden ? 0.3 : hover ? 1 : 0.65)
+                        }
+                    }
+                    .frame(height: 2.5.pt)
+                    .accessibilityHidden(true)
             }
-            Spacer()
-            Button {
-                model.setHidden(d, !hidden)
-            } label: {
-                Label(hidden ? "Hidden" : "Shown", systemImage: hidden ? "eye.slash" : "eye")
-                    .font(.system(size: 10.5.pt, weight: .medium))
-                    .frame(width: 70.pt)
-                    .padding(.vertical, 3.pt)
-                    .background(Capsule().fill(hidden ? Color.orange.opacity(0.15) : Color.secondary.opacity(0.1)))
-                    .foregroundStyle(hidden ? Color.orange : Color.primary)
+            .opacity(hidden && !hover ? 0.7 : 1)
+            Spacer(minLength: 0)
+            Button { hide(!hidden) } label: {
+                HStack(spacing: 4.pt) {
+                    Image(systemName: hidden ? "eye.slash" : "eye").contentTransition(.symbolEffect(.replace))
+                    Text(hidden ? "Hidden" : "Shown")
+                }
+                .font(.system(size: 10.pt, weight: .medium))
+                .frame(width: 62.pt)
+                .padding(.vertical, 3.5.pt)
+                .background(Capsule().fill(hidden ? Color.orange.opacity(hover ? 0.24 : 0.15) : Color.secondary.opacity(hover ? 0.2 : 0.1)))
+                .foregroundStyle(hidden ? Color.orange : Color.primary)
+                .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .hint(hidden ? "Show in menus" : "Hide from menus, never picked")
         }
+        .padding(.vertical, 5.pt)
+        .wash(hover, reach: 7.pt)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .animation(Motion.fast, value: hover)
+        .animation(Motion.slow, value: hidden)
     }
 }
 
@@ -561,6 +712,18 @@ struct DevicesTab: View {
 struct ActivityTab: View {
     @ObservedObject var model: DoctorModel
     @State private var shown = Set(LogEntry.Kind.allCases)
+    /// The event under the pointer, which the timeline marks.
+    @State private var pointed: UUID?
+    /// The moment under the pointer on the timeline, which the events answer.
+    @State private var scrub: Date?
+    private let posed: CGFloat?
+
+    /// `pointer` and `row` are for a picture: a place on the timeline, or an event, with the pointer on it.
+    init(model: DoctorModel, pointer: CGFloat? = nil, row: Int? = nil) {
+        self.model = model
+        posed = pointer
+        if let row, model.log.indices.contains(row) { _pointed = State(initialValue: model.log[row].id) }
+    }
 
     private static let time: DateFormatter = {
         let f = DateFormatter()
@@ -571,8 +734,9 @@ struct ActivityTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12.pt) {
             Card(title: "Last 10 minutes", trailing: AnyView(
-                Text("hover to scrub").font(.system(size: 10.pt)).foregroundStyle(.tertiary))) {
-                ActivityTimeline(history: model.history, minutes: 10)
+                Text("a dot is an event below").font(.system(size: 10.pt)).foregroundStyle(.tertiary))) {
+                ActivityTimeline(history: model.history, events: model.log, minutes: 10,
+                                 mark: pointed.flatMap { id in model.log.first { $0.id == id }?.at }, pointer: posed) { scrub = $0 }
             }
             Card(title: "Events", trailing: AnyView(HStack(spacing: 6.pt) {
                 Button(copied == "log" ? "Copied" : "Copy log") { copy(model.log.map(line).joined(separator: "\n"), "log") }
@@ -594,23 +758,25 @@ struct ActivityTab: View {
                 }
                 let entries = model.log.filter { shown.contains($0.kind) }
                 if entries.isEmpty {
-                    Text("Nothing yet").font(.system(size: 11.pt)).foregroundStyle(.secondary)
+                    Label(shown.isEmpty ? "Every kind is switched off" : "Nothing yet", systemImage: "waveform.path.ecg")
+                        .font(.system(size: 11.pt)).foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, minHeight: 60.pt)
                 }
-                LazyVStack(alignment: .leading, spacing: 5.pt) {
+                LazyVStack(alignment: .leading, spacing: 1.pt) {
                     ForEach(entries) { e in
-                        HStack(alignment: .firstTextBaseline, spacing: 8.pt) {
-                            Text(stamp(e.at)).font(.system(size: 10.5.pt, design: .monospaced)).foregroundStyle(.tertiary)
-                            Image(systemName: e.kind.symbol).font(.system(size: e.kind == .info ? 5 : 10))
-                                .foregroundStyle(color(e.kind)).frame(width: 14.pt)
-                            Text(e.text).font(.system(size: 11.5.pt)).textSelection(.enabled)
+                        EventRow(entry: e, stamp: stamp(e.at), lit: pointed == e.id || near(e)) { inside in
+                            if inside { pointed = e.id } else if pointed == e.id { pointed = nil }
                         }
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .transition(Motion.still ? .opacity : .move(edge: .top).combined(with: .opacity))
                     }
                 }
-                .animation(.easeOut(duration: 0.2), value: entries.map(\.id))
+                .animation(Motion.move, value: entries.map(\.id))
             }
         }
     }
+
+    /// Within fifteen seconds of the moment picked on the timeline.
+    private func near(_ e: LogEntry) -> Bool { scrub.map { abs($0.timeIntervalSince(e.at)) < 15 } ?? false }
 
     private func filterChip(_ k: LogEntry.Kind) -> some View {
         let on = shown.contains(k)
@@ -625,25 +791,14 @@ struct ActivityTab: View {
             }
             .font(.system(size: 10.pt, weight: .medium))
             .padding(.horizontal, 7.pt).padding(.vertical, 3.pt)
-            .background(Capsule().fill(on && count > 0 ? color(k).opacity(0.18) : Color.secondary.opacity(0.06)))
-            .overlay(Capsule().strokeBorder(on ? color(k).opacity(count > 0 ? 0.5 : 0.2) : Color.secondary.opacity(0.15)))
+            .background(Capsule().fill(on && count > 0 ? k.color.opacity(0.18) : Color.secondary.opacity(0.06)))
+            .overlay(Capsule().strokeBorder(on ? k.color.opacity(count > 0 ? 0.5 : 0.2) : Color.secondary.opacity(0.15)))
             .foregroundStyle(on ? Color.primary : Color.secondary)
             .opacity(count == 0 ? 0.55 : 1)
+            .animation(Motion.fast, value: on)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .hint(on ? "Hide \(k.label.lowercased())" : "Show \(k.label.lowercased())")
-    }
-
-    private func color(_ k: LogEntry.Kind) -> Color {
-        switch k {
-        case .healed: return .green
-        case .warning: return .orange
-        case .quality: return .red
-        case .route: return .accentColor
-        case .app: return .purple
-        case .device: return .teal
-        case .info: return .secondary
-        }
     }
 
     /// Time only for today, with the date for anything older.
@@ -667,4 +822,27 @@ struct ActivityTab: View {
     }
 
     @State private var copied: String?
+}
+
+/// One thing that happened: when, what kind, and in words.
+private struct EventRow: View {
+    let entry: LogEntry
+    let stamp: String
+    let lit: Bool
+    let hover: (Bool) -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8.pt) {
+            Text(stamp).font(.system(size: 10.5.pt, design: .monospaced)).foregroundStyle(lit ? .secondary : .tertiary)
+            Image(systemName: entry.kind.symbol)
+                .font(.system(size: entry.kind == .info ? 5.pt : 9.5.pt, weight: .semibold))
+                .foregroundStyle(entry.kind.color).frame(width: 14.pt)
+            Text(entry.text).font(.system(size: 11.5.pt)).textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 3.pt)
+        .wash(lit, tint: entry.kind.color.opacity(0.14), reach: 6.pt)
+        .contentShape(Rectangle())
+        .onHover(perform: hover)
+    }
 }
