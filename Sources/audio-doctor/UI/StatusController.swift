@@ -169,6 +169,7 @@ final class StatusController: NSObject {
         }
         .background(VisualEffect(material: .popover, cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke))
+        .background(SettingsKit.FirstFocus().frame(width: 0, height: 0).accessibilityHidden(true))
         // The window follows the controller's preferred size, so the panel grows
         // and shrinks with its content (downward, thanks to keepsTopEdge).
         let host = NSHostingController(rootView: view)

@@ -2,6 +2,12 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
+## 0.3.1 (2026-12-23)
+
+### Fixed
+- A click in the app's own window closes the panel too. Before, only a click in another app did.
+- The panel opens with no ring round its first button.
+
 ## 0.3.0 (2026-12-23)
 
 ### Added
