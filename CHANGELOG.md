@@ -2,6 +2,13 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
+## 0.2.1 (2026-12-23)
+
+### Changed
+- The header in Settings shows sound leaving the headphones as rings. They reach further
+  the louder the volume, come faster while an app plays or records, and the pointer leaves
+  ripples. The strip of bars in 0.2.0 looked like another app's.
+
 ## 0.2.0 (2026-12-22)
 
 ### Added

@@ -50,6 +50,6 @@ Bump `CFBundleShortVersionString` in `Resources/Info.plist`, add the
 - Every device shows why it is the one in use.
 - Every measurement in `UI/` is written `12.pt`, so the text size reaches it. The
   self-test fails on a bare one.
-- The flair stays: the strip of sound behind the app's name, which follows the volume and
-  jumps under the pointer. No other app uses it.
+- The flair stays: the rings of sound behind the app's name, which reach as far as the volume is
+  high and ripple under the pointer. No other app uses it.
 - The app follows the shared Mac app standard: `~/.claude/features/mac-apps/`.

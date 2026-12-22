@@ -110,12 +110,12 @@ struct SettingsView: View {
     var body: some View {
         SettingsKit.Shell(Self.facts, pages: Self.pages, chosen: fixed.map(Binding.constant) ?? $saved,
                           look: $looks.look, size: $looks.size,
-                          icon: { LiveMark(model: model) }, back: { LevelBars(model: model) }) { page in
+                          icon: { LiveMark(model: model) }, back: { SoundRings(model: model) }) { page in
             switch page {
             case "general": GeneralPage(model: model)
             case "look": LookPage(model: model)
             case "about":
-                SettingsKit.About(Self.facts, icon: { LiveMark(model: model) }, back: { LevelBars(model: model) },
+                SettingsKit.About(Self.facts, icon: { LiveMark(model: model) }, back: { SoundRings(model: model) },
                                   checker: { SettingsKit.UpdateButton(Self.facts) })
             default: HealingPage(model: model)
             }
