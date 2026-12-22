@@ -183,6 +183,7 @@ final class DoctorModel: ObservableObject {
         posed = true
         settings = scene.settings
         snapshot = scene.snapshot
+        snapshot.clients.forEach { AppIcon.remember($0) }
         history = scene.history
         log = scene.log
         overrides = scene.overrides
@@ -474,6 +475,7 @@ final class DoctorModel: ObservableObject {
     private func appendHistory(_ sample: HistorySample, now: Date) {
         if let last = history.last, last.sameRoute(as: sample) { return }
         history.append(sample)
+        snapshot.clients.filter(\.isNotable).forEach { AppIcon.remember($0) }
         // Keep one sample older than the window so the timeline knows its starting state.
         let cutoff = now.addingTimeInterval(-Self.historyWindow)
         if let firstInside = history.firstIndex(where: { $0.at >= cutoff }), firstInside > 1 {
@@ -631,7 +633,9 @@ final class DoctorModel: ObservableObject {
                                             keptSwitchingTo: pauseInfo[d]?.to, activeApps: pauseInfo[d]?.apps ?? [])
         }
         let out = snapshot.current(.output), inp = snapshot.current(.input)
-        s.mutedIDs = Set([out, inp].compactMap { $0 }.filter { audio.isMuted($0) }.map(\.id))
+        // The output's mute was read a moment ago, with its volume.
+        if let out, outputMuted { s.mutedIDs.insert(out.id) }
+        if let inp, audio.isMuted(inp) { s.mutedIDs.insert(inp.id) }
         s.unmuteFailed = unmuteFailed
         s.outputVolume = outputVolume
         s.outputVolumeSettable = outputVolumeSettable

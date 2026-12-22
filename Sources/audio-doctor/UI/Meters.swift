@@ -175,7 +175,10 @@ final class SpectrumView: MeterView {
         values = r.bands
         glide(over: ended ? 0.6 : 0.07) {
             for i in values.indices where abs(values[i] - old[i]) > 0.002 || ended { bars[i].bounds.size.height = height(values[i]) }
-            for i in caps.indices { caps[i].position.y = capY(i) }
+            for i in caps.indices {
+                caps[i].position.y = capY(i)
+                caps[i].opacity = capStrength(i)
+            }
         }
     }
 
@@ -213,11 +216,14 @@ final class SpectrumView: MeterView {
 
     private func emphasise() {
         for i in bars.indices {
-            let o: Float = pointed.map { $0 == i ? 1 : 0.35 } ?? 1
-            bars[i].opacity = o
-            caps[i].opacity = held[i] > 0.02 || pointed == i ? o : 0
+            bars[i].opacity = strength(i)
+            caps[i].opacity = capStrength(i)
         }
     }
+
+    private func strength(_ i: Int) -> Float { pointed.map { $0 == i ? 1 : 0.35 } ?? 1 }
+    /// A cap with nothing to hold up is not there.
+    private func capStrength(_ i: Int) -> Float { held[i] > 0.02 ? strength(i) : 0 }
 }
 
 // MARK: Mic strip

@@ -167,14 +167,15 @@ struct RouteStrip: View {
     var body: some View {
         let scale = TimeScale(end: now, minutes: 5)
         let lane = TimelineLane.build(history, scale: scale, most: 0).first
-        Canvas { ctx, size in
-            ctx.clip(to: Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height / 2))
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.secondary.opacity(0.14)))
-            for b in lane?.bars ?? [] {
-                let x = scale.x(b.start, clamped: size.width)
-                ctx.fill(Path(CGRect(x: x, y: 0, width: max(1.5, scale.x(b.end, clamped: size.width) - x - 1), height: size.height)),
-                         with: .color(b.color.opacity(0.85)))
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                Color.secondary.opacity(0.14)
+                ForEach(lane?.bars ?? [], id: \.start) { b in
+                    let r = scale.span(b.start, b.end, geo.size.width)
+                    b.color.opacity(0.85).frame(width: max(1.5, r.width - 1)).offset(x: r.x)
+                }
             }
+            .clipShape(Capsule())
         }
         .accessibilityHidden(true)
     }

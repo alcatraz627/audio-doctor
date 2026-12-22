@@ -391,7 +391,7 @@ struct IconButton: View {
     let label: String
     /// The hint for the pointer resting here; also the reason when disabled. Defaults to the label.
     var help: String?
-    var size: CGFloat = 12
+    var size: CGFloat = 12.pt
     /// Swap the icon for a small spinner while the control waits on something.
     var busy = false
     let action: () -> Void
@@ -407,7 +407,7 @@ struct IconButton: View {
                     Image(systemName: symbol).font(.system(size: size, weight: .medium))
                 }
             }
-            .frame(width: size + 12, height: size + 10)
+            .frame(width: size + 12.pt, height: size + 10.pt)
             .background(RoundedRectangle(cornerRadius: 5.pt).fill(Color.secondary.opacity(hover && enabled ? 0.18 : 0)))
             .contentShape(Rectangle())
         }

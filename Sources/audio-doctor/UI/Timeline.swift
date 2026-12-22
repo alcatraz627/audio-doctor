@@ -49,11 +49,11 @@ struct ActivityTimeline: View {
                         let w = geo.size.width
                         let at = pointer.map { min(max($0, 0), w) } ?? mark.flatMap { scale.x($0, w) }
                         ZStack(alignment: .topLeading) {
-                            LaneCanvas(lanes: lanes, history: history, events: events, scale: scale,
-                                       laneH: laneH, gap: gap, railY: lanesH + railH / 2 - gap / 2)
+                            LanePicture(lanes: lanes, history: history, events: events, scale: scale, w: w,
+                                        laneH: laneH, gap: gap, railY: lanesH + railH / 2 - gap / 2)
                                 .opacity(at == nil ? 1 : 0.45)
                             if let at {
-                                MomentCanvas(lanes: lanes, x: at, moment: scale.date(at, w), scale: scale, laneH: laneH, gap: gap)
+                                MomentPicture(lanes: lanes, w: w, x: at, moment: scale.date(at, w), scale: scale, laneH: laneH, gap: gap)
                             }
                         }
                         .contentShape(Rectangle())
@@ -157,6 +157,11 @@ struct TimeScale: Equatable {
     var start: Date { end.addingTimeInterval(-minutes * 60) }
 
     func x(_ d: Date, clamped w: CGFloat) -> CGFloat { min(w, max(0, CGFloat(d.timeIntervalSince(start) / (minutes * 60)) * w)) }
+    /// A stretch of time as a place and a width, never too thin to see.
+    func span(_ a: Date, _ b: Date, _ w: CGFloat) -> (x: CGFloat, width: CGFloat) {
+        let x0 = x(a, clamped: w)
+        return (x0, max(3, x(b, clamped: w) - x0))
+    }
     /// Nil for a moment that has left the picture.
     func x(_ d: Date, _ w: CGFloat) -> CGFloat? { d < start || d > end.addingTimeInterval(3) ? nil : x(d, clamped: w) }
     func date(_ x: CGFloat, _ w: CGFloat) -> Date { start.addingTimeInterval(Double(min(max(x, 0), w) / max(w, 1)) * minutes * 60) }
@@ -169,20 +174,6 @@ struct TimelineLane: Identifiable, Equatable {
         let name: String
         let color: Color
         let striped: Bool
-
-        /// The name, or as much of it as fits in whole words, so the colours need no key.
-        func name(in r: CGRect, of ctx: GraphicsContext) {
-            let words = name.split(separator: " ")
-            var tries = (1...max(1, words.count)).reversed().map { words.prefix($0).joined(separator: " ") }
-            if striped { tries.insert("\(name), call mode", at: 0) }
-            for t in tries {
-                let text = ctx.resolve(Text(t).font(.system(size: 9.5.pt, weight: .semibold)).foregroundColor(.white))
-                if text.measure(in: CGSize(width: CGFloat.infinity, height: r.height)).width + 12.pt < r.width {
-                    ctx.draw(text, at: CGPoint(x: r.minX + 7.pt, y: r.midY), anchor: .leading)
-                    return
-                }
-            }
-        }
     }
 
     let id: String, label: String
@@ -230,105 +221,150 @@ struct TimelineLane: Identifiable, Equatable {
     }
 }
 
-/// The lanes themselves. Drawn when time or the history moves on, never for the pointer.
-private struct LaneCanvas: View {
-    let lanes: [TimelineLane], history: [HistorySample], events: [LogEntry]
-    let scale: TimeScale
-    let laneH: CGFloat, gap: CGFloat, railY: CGFloat
+/// Slanted lines across a shape's box: asleep, not running, or call mode.
+private struct Hatch: Shape {
+    let every: CGFloat
 
-    var body: some View {
-        Canvas { ctx, size in
-            let w = size.width, lanesH = CGFloat(lanes.count) * (laneH + gap) - gap
-            // Every two minutes, a faint line to read the clock by.
-            for ago in stride(from: 2.0, to: scale.minutes, by: 2) {
-                let x = w * CGFloat(1 - ago / scale.minutes)
-                ctx.fill(Path(CGRect(x: x, y: 0, width: 1.pt, height: railY)), with: .color(.primary.opacity(0.07)))
-            }
-            // Before the first sample there is no data at all; say so rather than drawing "nothing happened".
-            let known = scale.x(history.first?.at ?? scale.end, clamped: w)
-            for (i, lane) in lanes.enumerated() {
-                let y = CGFloat(i) * (laneH + gap)
-                let track = Path(roundedRect: CGRect(x: 0, y: y, width: w, height: laneH), cornerRadius: 5.pt)
-                ctx.fill(track, with: .color(.secondary.opacity(0.09)))
-                if known > 2 {
-                    ctx.drawLayer { layer in
-                        layer.clip(to: Path(roundedRect: CGRect(x: 0, y: y, width: known, height: laneH), cornerRadius: 5.pt))
-                        layer.stroke(hatch(CGRect(x: 0, y: y, width: known, height: laneH), every: 6), with: .color(.secondary.opacity(0.16)), lineWidth: 1)
-                    }
-                }
-                for b in lane.bars { draw(b, y: y, w: w, in: ctx) }
-            }
-            // Sleep shows as hatching across every lane, not as a solid "steady" bar.
-            for (i, s) in history.enumerated() where s.gap {
-                let end = i + 1 < history.count ? history[i + 1].at : scale.end
-                guard end > scale.start else { continue }
-                let x0 = scale.x(s.at, clamped: w), r = CGRect(x: x0, y: 0, width: max(2, scale.x(end, clamped: w) - x0), height: lanesH)
-                ctx.fill(Path(r), with: .color(.secondary.opacity(0.12)))
-                ctx.drawLayer { layer in
-                    layer.clip(to: Path(r))
-                    layer.stroke(hatch(r, every: 6), with: .color(.secondary.opacity(0.3)), lineWidth: 1)
-                }
-            }
-            // The rail: a dot for each thing that happened.
-            ctx.fill(Path(CGRect(x: 0, y: railY - 0.5, width: w, height: 1.pt)), with: .color(.primary.opacity(0.08)))
-            for e in events {
-                guard let x = scale.x(e.at, w) else { continue }
-                let r: CGFloat = e.kind.important ? 3.pt : 2.pt
-                ctx.fill(Path(ellipseIn: CGRect(x: min(w - r, max(r, x)) - r, y: railY - r, width: r * 2, height: r * 2)), with: .color(e.kind.color))
-            }
-        }
-    }
-
-    private func draw(_ b: TimelineLane.Bar, y: CGFloat, w: CGFloat, in ctx: GraphicsContext) {
-        let x0 = scale.x(b.start, clamped: w)
-        let r = CGRect(x: x0, y: y, width: max(3, scale.x(b.end, clamped: w) - x0), height: laneH)
-        let shape = Path(roundedRect: r, cornerRadius: min(5.pt, r.width / 2))
-        ctx.fill(shape, with: .linearGradient(Gradient(colors: [b.color.opacity(0.62), b.color.opacity(0.88)]),
-                                              startPoint: r.origin, endPoint: CGPoint(x: r.maxX, y: r.minY)))
-        if b.striped {
-            ctx.drawLayer { layer in
-                layer.clip(to: shape)
-                layer.stroke(hatch(r, every: 7), with: .color(.white.opacity(0.3)), lineWidth: 1.5)
-            }
-        }
-        b.name(in: r, of: ctx)
-    }
-
-    private func hatch(_ r: CGRect, every step: CGFloat) -> Path {
+    func path(in r: CGRect) -> Path {
         var p = Path()
         var x = r.minX - r.height
         while x < r.maxX {
             p.move(to: CGPoint(x: x, y: r.maxY))
             p.addLine(to: CGPoint(x: x + r.height, y: r.minY))
-            x += step
+            x += every
         }
         return p
     }
 }
 
+/// Dots along a line, as one shape however many there are.
+private struct Dots: Shape {
+    let xs: [CGFloat], radius: CGFloat
+
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        for x in xs {
+            p.addEllipse(in: CGRect(x: min(r.maxX - radius, max(radius, x)) - radius, y: r.midY - radius, width: radius * 2, height: radius * 2))
+        }
+        return p
+    }
+}
+
+/// One stretch of time. The name goes inside, as much of it as fits in whole words, so the colours need no key.
+private struct BarView: View {
+    let bar: TimelineLane.Bar
+    let size: CGSize
+    var lit = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: min(5.pt, size.width / 2), style: .continuous)
+        shape.fill(LinearGradient(colors: [bar.color.opacity(lit ? 0.9 : 0.62), bar.color.opacity(lit ? 0.9 : 0.88)], startPoint: .leading, endPoint: .trailing))
+            .overlay { if bar.striped && !lit { Hatch(every: 7.pt).stroke(.white.opacity(0.3), lineWidth: 1.5).clipShape(shape) } }
+            .overlay { if lit { shape.strokeBorder(bar.color, lineWidth: 1.5) } }
+            .overlay(alignment: .leading) {
+                if size.width > 24.pt {
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(names, id: \.self) { Text($0).fixedSize() }
+                        Color.clear.frame(width: 0)
+                    }
+                    .font(.system(size: 9.5.pt, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 6.pt)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+    }
+
+    private var names: [String] {
+        let words = bar.name.split(separator: " ")
+        let short = (1...max(1, words.count)).reversed().map { words.prefix($0).joined(separator: " ") }
+        return (bar.striped ? ["\(bar.name), call mode"] : []) + short
+    }
+}
+
+/// The lanes themselves. Drawn when time or the history moves on, never for the pointer.
+///
+/// Plain shapes and not a Canvas: the first Canvas on any screen brings in the
+/// graphics renderer, 80 MB that stays for as long as the app runs.
+private struct LanePicture: View {
+    let lanes: [TimelineLane], history: [HistorySample], events: [LogEntry]
+    let scale: TimeScale
+    let w: CGFloat, laneH: CGFloat, gap: CGFloat, railY: CGFloat
+
+    var body: some View {
+        // Before the first sample there is no data at all; say so rather than drawing "nothing happened".
+        let known = scale.x(history.first?.at ?? scale.end, clamped: w)
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(lanes.enumerated()), id: \.element.id) { i, lane in
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 5.pt).fill(Color.secondary.opacity(0.09))
+                    if known > 2 {
+                        Hatch(every: 6.pt).stroke(Color.secondary.opacity(0.16), lineWidth: 1).frame(width: known)
+                            .clipShape(RoundedRectangle(cornerRadius: 5.pt))
+                    }
+                }
+                .frame(width: w, height: laneH, alignment: .topLeading)
+                .offset(y: CGFloat(i) * (laneH + gap))
+            }
+            // Every two minutes, a faint line to read the clock by.
+            ForEach(Array(stride(from: 2.0, to: scale.minutes, by: 2)), id: \.self) { ago in
+                Color.primary.opacity(0.07).frame(width: 1.pt, height: railY).offset(x: w * CGFloat(1 - ago / scale.minutes))
+            }
+            ForEach(Array(lanes.enumerated()), id: \.element.id) { i, lane in
+                ForEach(lane.bars, id: \.start) { b in
+                    let r = scale.span(b.start, b.end, w)
+                    BarView(bar: b, size: CGSize(width: r.width, height: laneH)).offset(x: r.x, y: CGFloat(i) * (laneH + gap))
+                }
+            }
+            // Sleep shows as hatching across every lane, not as a solid "steady" bar.
+            ForEach(sleeps, id: \.start) { s in
+                let r = scale.span(s.start, s.end, w)
+                Hatch(every: 6.pt).stroke(Color.secondary.opacity(0.3), lineWidth: 1).background(Color.secondary.opacity(0.12)).clipped()
+                    .frame(width: r.width, height: CGFloat(lanes.count) * (laneH + gap) - gap)
+                    .offset(x: r.x)
+            }
+            // The rail: a dot for each thing that happened.
+            Color.primary.opacity(0.08).frame(width: w, height: 1.pt).offset(y: railY - 0.5)
+            ForEach(LogEntry.Kind.allCases, id: \.self) { k in
+                let xs = events.filter { $0.kind == k }.compactMap { scale.x($0.at, w) }
+                if !xs.isEmpty {
+                    Dots(xs: xs, radius: k.important ? 3.pt : 2.pt).fill(k.color).frame(width: w, height: 6.pt).offset(y: railY - 3.pt)
+                }
+            }
+        }
+        .frame(width: w, alignment: .topLeading)
+    }
+
+    private var sleeps: [(start: Date, end: Date)] {
+        history.indices.filter { history[$0].gap }.compactMap { i in
+            let end = i + 1 < history.count ? history[i + 1].at : scale.end
+            return end > scale.start ? (max(history[i].at, scale.start), end) : nil
+        }
+    }
+}
+
 /// The picked moment: a line through the lanes, and what was on at it, drawn at full strength.
-private struct MomentCanvas: View {
+private struct MomentPicture: View {
     let lanes: [TimelineLane]
-    let x: CGFloat
+    let w: CGFloat, x: CGFloat
     let moment: Date
     let scale: TimeScale
     let laneH: CGFloat, gap: CGFloat
 
     var body: some View {
-        Canvas { ctx, size in
-            let line = min(size.width - 1, max(1, x))
-            for (i, lane) in lanes.enumerated() {
-                let y = CGFloat(i) * (laneH + gap)
-                guard let b = lane.bars.last(where: { $0.start <= moment && moment <= $0.end.addingTimeInterval(2) }) else { continue }
-                let x0 = scale.x(b.start, clamped: size.width)
-                let r = CGRect(x: x0, y: y, width: max(3, scale.x(b.end, clamped: size.width) - x0), height: laneH)
-                let shape = Path(roundedRect: r, cornerRadius: min(5.pt, r.width / 2))
-                ctx.fill(shape, with: .color(b.color.opacity(0.75)))
-                ctx.stroke(shape, with: .color(b.color), lineWidth: 1.5)
-                b.name(in: r, of: ctx)
+        let line = min(w - 1, max(1, x))
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(lanes.enumerated()), id: \.element.id) { i, lane in
+                if let b = lane.bars.last(where: { $0.start <= moment && moment <= $0.end.addingTimeInterval(2) }) {
+                    let r = scale.span(b.start, b.end, w)
+                    BarView(bar: b, size: CGSize(width: r.width, height: laneH), lit: true).offset(x: r.x, y: CGFloat(i) * (laneH + gap))
+                }
             }
-            ctx.fill(Path(CGRect(x: line - 0.75, y: 0, width: 1.5.pt, height: size.height)), with: .color(.primary.opacity(0.75)))
-            ctx.fill(Path(ellipseIn: CGRect(x: line - 3.pt, y: size.height - 6.pt, width: 6.pt, height: 6.pt)), with: .color(.primary))
+            VStack(spacing: 0) {
+                Color.primary.opacity(0.75).frame(width: 1.5.pt)
+                Circle().fill(Color.primary).frame(width: 6.pt, height: 6.pt)
+            }
+            .frame(width: 6.pt)
+            .offset(x: line - 3.pt)
         }
         .allowsHitTesting(false)
     }

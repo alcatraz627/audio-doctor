@@ -5,21 +5,28 @@ import SwiftUI
 @MainActor
 enum AppIcon {
     private static var byKey: [String: NSImage?] = [:]
-    /// The history remembers apps by name only, so each icon is filed under that too.
-    private static var byName: [String: NSImage] = [:]
+    /// The history keeps apps by name only, so this says which app each name was.
+    private static var keys: [String: String] = [:]
 
-    static func image(for client: ClientInfo) -> NSImage? {
-        guard client.isNotable else { return nil }
+    /// Note an app while it is using sound. Its icon is only read if a screen asks for it.
+    @discardableResult
+    static func remember(_ client: ClientInfo) -> String {
+        if let known = keys[client.name] { return known }
         let key = AudioSystem.appIdentity(pid: client.pid, bundleID: client.bundleID).key
+        keys[client.name] = key
+        return key
+    }
+
+    static func image(for client: ClientInfo) -> NSImage? { client.isNotable ? image(key: remember(client)) : nil }
+    static func image(named name: String) -> NSImage? { keys[name].flatMap(image(key:)) }
+
+    private static func image(key: String) -> NSImage? {
         if let known = byKey[key] { return known }
         let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: key)
         let small = url.map { shrink(NSWorkspace.shared.icon(forFile: $0.path)) }
         byKey[key] = .some(small)
-        if let small { byName[client.name] = small }
         return small
     }
-
-    static func image(named name: String) -> NSImage? { byName[name] }
 
     /// An app's icon file holds a picture for every size up to 1024; this keeps one of 64 pixels.
     private static func shrink(_ icon: NSImage) -> NSImage {

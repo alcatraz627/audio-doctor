@@ -9,7 +9,10 @@ import SwiftUI
 /// It never changes a device.
 ///
 /// States: `closed`, `panel` (nothing playing), `panel-sound`, `overview`,
-/// `activity`, and `overview-closed` (a window that was open and is now shut).
+/// `priority`, `devices`, `activity`, and `overview-closed` (a window that was open and is now shut).
+///
+/// With `--solid` the window is drawn in full and its number is printed, for
+/// `screencapture -l`. With `--desk` it shows the made-up call from `--capture`.
 @MainActor
 enum CostProbe {
     private struct Reading {
@@ -35,7 +38,8 @@ enum CostProbe {
         _ = LookStore.shared   // reads the text size
         let model = DoctorModel(observeOnly: true), tester = AudioTester()
         let levels = LevelMonitor(model: model)
-        model.start()
+        Bluetooth.mayAsk = false
+        if CommandLine.arguments.contains("--desk") { model.poseForCapture(.call) } else { model.start() }
 
         var window: NSWindow?
         func show<V: View>(_ view: V, size: NSSize?) {
@@ -48,9 +52,10 @@ enum CostProbe {
             w.contentViewController = host
             w.setContentSize(size ?? host.view.fittingSize)
             w.setFrameOrigin(NSScreen.main?.visibleFrame.origin ?? .zero)
-            w.alphaValue = 0.02
+            w.alphaValue = CommandLine.arguments.contains("--solid") ? 1 : 0.02
             w.orderFrontRegardless()
             window = w
+            if w.alphaValue == 1 { print("window \(w.windowNumber)"); fflush(stdout) }
         }
         switch state {
         case "panel": show(MenuView(model: model, tester: tester, levels: levels, openDoctor: {}), size: nil)
@@ -59,6 +64,8 @@ enum CostProbe {
             show(MenuView(model: model, tester: tester, levels: levels, openDoctor: {}), size: nil)
         case "overview", "overview-closed":
             show(ScrollView { OverviewTab(model: model, tester: tester).padding(16) }, size: NSSize(width: 660, height: 620))
+        case "priority": show(ScrollView { PriorityTab(model: model).padding(16) }, size: NSSize(width: 660, height: 360))
+        case "devices": show(ScrollView { DevicesTab(model: model).padding(16) }, size: NSSize(width: 660, height: 360))
         case "activity": show(ScrollView { ActivityTab(model: model).padding(16) }, size: NSSize(width: 660, height: 620))
         default: break
         }
