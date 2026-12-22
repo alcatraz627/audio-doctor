@@ -14,7 +14,10 @@ struct Preview {
         bad.word = "Bose QC45 is stuck in call mode"; bad.level = 1
         off.healing = false; off.word = "Healing is off"; off.output?.why = "Healing is off, so it stays where macOS put it"
         alone.output = .init(name: "MacBook Pro Speakers", symbol: "laptopcomputer", why: "The only one connected", next: nil); alone.input = nil; alone.volume = nil
-        let all: [(String, SoundState?)] = [("good", good), ("call", bad), ("off", off), ("alone", alone), ("none", nil)]
+        var laptop = good
+        laptop.output = .init(name: "MacBook Pro Speakers", symbol: "laptopcomputer", why: "Automatic. Bose QC Ultra 2 HP (USB) isn't connected.", next: nil)
+        laptop.input = .init(name: "MacBook Pro Microphone", symbol: "mic.fill", why: "Automatic. Bose QC Ultra 2 HP (USB) isn't connected.", next: nil)
+        let all: [(String, SoundState?)] = [("good", good), ("call", bad), ("off", off), ("alone", alone), ("laptop", laptop), ("none", nil)]
         for (n, s) in all {
             WidgetShots.draw(n, [.systemSmall, .systemMedium], to: out) { SoundView(family: $0, entry: .init(date: Date(), state: s, cost: cost)) }
         }

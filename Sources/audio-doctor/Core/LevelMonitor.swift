@@ -67,11 +67,16 @@ final class LevelMonitor: ObservableObject {
 
     private let model: DoctorModel
     private var subscription: AnyCancellable?
-    private var output: OutputTap?
-    private var mic: MicReader?
-    /// The output the tap was last started for, even if starting failed, so a
-    /// refused tap isn't retried on every refresh.
-    private var outputDeviceID: UInt32?
+    private var output: LevelSource?
+    private var mic: LevelSource?
+    /// The devices last asked for, even if opening one failed, so a refused
+    /// tap isn't retried on every refresh.
+    private var outputDeviceID: UInt32?, micDeviceID: UInt32?
+    /// Opening either one waits for as long as macOS has a permission question
+    /// on screen, so it happens here and never holds up the app.
+    private let opener = DispatchQueue(label: "audio-doctor.levels.open", qos: .userInitiated)
+    /// Opens the output; the self-test puts a slow one here.
+    var openOutput: @Sendable (String?, @escaping OutputSink) -> LevelSource? = { OutputTap.start(outputUID: $0, sink: $1) }
     private var silentSince: Date?
 
     init(model: DoctorModel) {
@@ -134,13 +139,30 @@ final class LevelMonitor: ObservableObject {
         subscription = nil
         settleTimer?.invalidate()
         settleTimer = nil
-        output?.stop()
-        output = nil
-        mic?.stop()
-        mic = nil
+        close(&output)
+        close(&mic)
         outputDeviceID = nil
+        micDeviceID = nil
         silentSince = nil
         show(Reading())
+    }
+
+    private func close(_ source: inout LevelSource?) {
+        guard let old = source else { return }
+        source = nil
+        opener.async { old.stop() }
+    }
+
+    /// Opens a source out of the way, and hands it over only if it is still wanted.
+    private func open(_ make: @escaping @Sendable () -> LevelSource?, stillWanted: @escaping @MainActor () -> Bool, then: @escaping @MainActor (LevelSource?) -> Void) {
+        opener.async { [opener] in
+            let made = make()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if stillWanted() { then(made) } else if let made { opener.async { made.stop() } }
+                }
+            }
+        }
     }
 
     /// Keep the output tap on the current output and the mic reader on a mic
@@ -148,45 +170,61 @@ final class LevelMonitor: ObservableObject {
     private func follow(_ snap: AudioSnapshot) {
         var r = reading
         if outputDeviceID != snap.defaultOutputID {
-            output?.stop()
-            outputDeviceID = snap.defaultOutputID
-            let uid = snap.current(.output)?.uid
+            close(&output)
+            let id = snap.defaultOutputID, uid = snap.current(.output)?.uid, make = openOutput
+            outputDeviceID = id
+            r.outputRunning = false
             // Readings arrive on the audio thread; hop to main before touching state.
-            output = OutputTap.start(outputUID: uid) { [weak self] l, r, bands, silent in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated { self?.took(left: l, right: r, bands: bands, silent: silent) }
+            open({ [weak self] in
+                make(uid) { l, r, bands, silent in
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.took(left: l, right: r, bands: bands, silent: silent) } }
                 }
+            }, stillWanted: { [weak self] in self?.subscription != nil && self?.outputDeviceID == id && self?.output == nil }) { [weak self] made in
+                guard let self else { return }
+                self.output = made
+                var r = self.reading
+                r.outputRunning = made != nil
+                self.show(r)
             }
-            r.outputRunning = output != nil
         }
         let wanted = Levels.micToMeter(snap)
-        if mic?.deviceID != wanted {
-            mic?.stop()
-            mic = wanted.flatMap { id in
-                MicReader.start(deviceID: id) { [weak self] blockDB in
-                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.took(micDB: blockDB) } }
-                }
-            }
-            r.micMetering = mic != nil
+        if micDeviceID != wanted {
+            close(&mic)
+            micDeviceID = wanted
+            r.micMetering = false
             r.micHistory = []
             r.micStats = nil
             (r.mic, r.micPeak) = (0, 0)
             micBlocks = []
             sinceMoment = 0
-            // A mic can refuse while it is changing hands. The snapshot may not change again, so ask once more.
-            if wanted != nil, mic == nil {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                    MainActor.assumeIsolated {
-                        guard let self, self.subscription != nil, self.mic == nil else { return }
-                        self.follow(self.model.snapshot)
-                    }
-                }
-            }
+            if let id = wanted { openMic(id, again: true) }
         }
         // Silence only counts against permission while some app is playing.
         let playing = snap.clients.contains { $0.isPlaying && $0.isNotable }
         if !playing { silentSince = nil; r.outputBlocked = false }
         show(r)
+    }
+
+    private func openMic(_ id: UInt32, again: Bool) {
+        open({ [weak self] in
+            MicReader.start(deviceID: id) { blockDB in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.took(micDB: blockDB) } }
+            }
+        }, stillWanted: { [weak self] in self?.subscription != nil && self?.micDeviceID == id && self?.mic == nil }) { [weak self] made in
+            guard let self else { return }
+            self.mic = made
+            var r = self.reading
+            r.micMetering = made != nil
+            self.show(r)
+            // A mic can refuse while it is changing hands. The snapshot may not change again, so ask once more.
+            guard made == nil, again else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.subscription != nil, self.micDeviceID == id, self.mic == nil else { return }
+                    self.openMic(id, again: false)
+                }
+            }
+        }
     }
 
     /// Made-up sound for `--probe-cost`: a steady 20 readings a second from the
@@ -258,13 +296,15 @@ final class LevelMonitor: ObservableObject {
     }
 }
 
+/// Something that delivers loudness until it is stopped.
+protocol LevelSource: AnyObject, Sendable { func stop() }
+typealias OutputSink = @Sendable (_ left: Float, _ right: Float, _ bands: [Float], _ silent: Bool) -> Void
+
 // MARK: - Output tap
 
 /// A private system-audio tap and the hidden aggregate device that delivers it.
 /// Callbacks arrive on a background queue, about 20 times a second.
-private final class OutputTap: @unchecked Sendable {
-    typealias Sink = @Sendable (_ left: Float, _ right: Float, _ bands: [Float], _ silent: Bool) -> Void
-
+private final class OutputTap: LevelSource, @unchecked Sendable {
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
@@ -275,7 +315,7 @@ private final class OutputTap: @unchecked Sendable {
         analyzer = SpectrumAnalyzer(sampleRate: sampleRate)
     }
 
-    static func start(outputUID: String?, sink: @escaping Sink) -> OutputTap? {
+    static func start(outputUID: String?, sink: @escaping OutputSink) -> OutputTap? {
         guard #available(macOS 14.2, *) else { return nil }
         let desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
         desc.uuid = UUID()
@@ -423,7 +463,7 @@ private final class SpectrumAnalyzer: @unchecked Sendable {
 // MARK: - Mic reader
 
 /// Reads a mic another app already has open, in 50 ms blocks.
-private final class MicReader: @unchecked Sendable {
+private final class MicReader: LevelSource, @unchecked Sendable {
     let deviceID: UInt32
     private var procID: AudioDeviceIOProcID?
     private let queue = DispatchQueue(label: "audio-doctor.levels.mic", qos: .userInitiated)

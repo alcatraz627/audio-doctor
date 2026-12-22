@@ -75,13 +75,14 @@ struct SoundView: View {
             if let i = s.input {
                 HStack(spacing: 5) {
                     Image(systemName: i.symbol).font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 34)
-                    Text(i.name).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                    // Without a button there is room for the whole name.
+                    Text(i.name).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(s.output?.next == nil ? 2 : 1)
                 }
             }
             Spacer(minLength: 0)
             HStack {
-                if let n = s.output?.next { WidgetButton(intent: NextOutput(), symbol: "arrow.right", says: "Move sound to \(n)", title: n) }
-                Spacer(minLength: 0)
+                if let n = s.output?.next { WidgetButton(intent: NextOutput(), symbol: "arrow.right", says: "Move sound to \(n)", title: n); Spacer(minLength: 0) }
+                else { WidgetFoot(cost: entry.cost) }
             }
         }
     }

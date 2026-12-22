@@ -2,6 +2,14 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
+## 0.3.2 (2026-12-23)
+
+### Fixed
+- The app froze while macOS asked whether it may record system audio. The panel opens at
+  once now, and the meters start when you have answered.
+- The small desktop widget shows the microphone's whole name, and what the app costs, when
+  there is no other device to move to.
+
 ## 0.3.1 (2026-12-23)
 
 ### Fixed

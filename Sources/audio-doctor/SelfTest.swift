@@ -34,6 +34,26 @@ enum SelfTest {
         return m
     }
 
+    /// macOS can hold the opening of a sound tap for as long as its permission
+    /// question is on screen. The panel opens anyway, and a tap that arrives
+    /// after the panel has closed is stopped.
+    @MainActor private static func slowSoundNeverHoldsTheApp() {
+        final class Slow: LevelSource, @unchecked Sendable { var stopped = false; func stop() { stopped = true } }
+        let tap = Slow(), levels = LevelMonitor(model: DoctorModel(observeOnly: true))
+        levels.openOutput = { _, _ in Thread.sleep(forTimeInterval: 0.4); return tap }
+        let from = Date()
+        levels.start()
+        check(Date().timeIntervalSince(from) < 0.3, "opening the panel does not wait for the sound tap")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        check(levels.reading.outputRunning && !tap.stopped, "the tap is used once it is there")
+        levels.stop()
+        levels.start()
+        levels.stop()
+        tap.stopped = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        check(tap.stopped && !levels.reading.outputRunning, "a tap that comes too late is stopped")
+    }
+
     static func run() -> Bool {
         let s = DoctorSettings.defaults
         let now = Date()
@@ -331,6 +351,8 @@ enum SelfTest {
         SettingsStore.save(custom, suite)
         check(SettingsStore.load(suite) == custom, "settings round-trip")
         suite.removePersistentDomain(forName: "audio-doctor-selftest")
+
+        MainActor.assumeIsolated { slowSoundNeverHoldsTheApp() }
 
         // Text size: a measurement written as a bare number would not follow it. Read
         // from the sources, so it runs only on a Mac that has them.
