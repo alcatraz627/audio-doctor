@@ -3,47 +3,78 @@ import SwiftUI
 /// The Levels card in the click panel: live output and mic meters, the last
 /// 30 seconds of mic loudness against the room, and the spectrum of what is
 /// playing with the part a call-mode headset drops marked in red.
+///
+/// The pointer on any of them reads it out, in the corner that otherwise says
+/// what the section is.
 struct LevelsCard: View {
     @ObservedObject var levels: LevelMonitor
     let output: DeviceInfo?
+    @State private var spot: Spot?
+
+    /// What the pointer is on.
+    enum Spot: Equatable {
+        case left, right, mic
+        case band(Int)
+        /// A place on the mic strip, counted from its left end.
+        case moment(Int)
+    }
+
+    init(levels: LevelMonitor, output: DeviceInfo?, spot: Spot? = nil) {
+        self.levels = levels
+        self.output = output
+        _spot = State(initialValue: spot)
+    }
+
+    private var cut: Int? { output.flatMap { $0.isInCallMode ? Levels.cutBand(outputRate: $0.sampleRate) : nil } }
 
     var body: some View {
-        let r = levels.reading
+        let f = levels.facts
         VStack(alignment: .leading, spacing: Theme.s) {
             HStack {
                 Text("LEVELS · LIVE").sectionLabel()
                 Spacer()
-                Text("peak hold 2 s").font(.system(size: 10.pt)).foregroundStyle(.secondary)
+                if let spot, [.left, .right, .mic].contains(spot) {
+                    Readout(levels: levels, spot: spot, cut: cut)
+                } else {
+                    Text("peak hold 2 s").font(.system(size: 10.pt)).foregroundStyle(.secondary)
+                }
             }
-            Grid(alignment: .leading, horizontalSpacing: Theme.s, verticalSpacing: 7) {
-                meterRow("Out L", r.left, r.peakLeft, help: "Left output level")
-                meterRow("Out R", r.right, r.peakRight, help: "Right output level")
-                GridRow {
-                    Text("Mic").font(Theme.mono).foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 2.pt) {
-                        SegmentMeter(level: r.mic, peak: r.micPeak, dim: !r.micMetering)
-                        if let stats = r.micStats {
-                            NoiseMarker(at: Levels.unit(db: stats.roomDB))
+            Grid(alignment: .leading, horizontalSpacing: Theme.s, verticalSpacing: 7.pt) {
+                meter("Out L", .left, .left, help: "Left output level")
+                meter("Out R", .right, .right, help: "Right output level")
+                meter("Mic", .mic, .mic, help: f.micMetering ? "Mic level, with the room noise marked" : "Mic level, live while an app uses the mic",
+                      room: f.micStats.map { Levels.unit(db: $0.roomDB) })
+            }
+            if f.micMetering {
+                VStack(spacing: 3.pt) {
+                    MicStrip(levels: levels, room: f.micStats.map { Levels.unit(db: $0.roomDB) },
+                             pointed: { if case .moment(let i) = spot { return i }; return nil }())
+                        .frame(height: 26.pt)
+                        .overlay { Slots(count: LevelMonitor.moments) { set($0.map(Spot.moment), over: isMoment) } }
+                        .accessibilityLabel("Mic loudness over the last 30 seconds")
+                    HStack {
+                        if isMoment(spot), let spot {
+                            Readout(levels: levels, spot: spot, cut: cut)
+                            Spacer()
+                        } else {
+                            Text("mic · last 30 s")
+                            Spacer()
+                            Text("┄ room noise")
                         }
                     }
-                    .hint(r.micMetering ? "Mic level, with the room noise marked" : "Mic level, live while an app uses the mic")
+                    .font(Theme.mono).foregroundStyle(.tertiary)
+                    .frame(height: 13.pt)
                 }
-            }
-            if r.micMetering {
-                MicHistory(points: r.micHistory, room: r.micStats.map { Levels.unit(db: $0.roomDB) })
-                    .frame(height: 24.pt)
-                HStack {
-                    Text("mic · last 30 s")
-                    Spacer()
-                    Text("┄ room noise")
-                }
-                .font(Theme.mono).foregroundStyle(.tertiary)
+                .padding(.top, 3.pt)
+                .transition(.opacity)
             }
 
             HStack {
                 Text("WHAT YOU HEAR").sectionLabel()
                 Spacer()
-                if let o = output, o.isInCallMode {
+                if isBand(spot), let spot {
+                    Readout(levels: levels, spot: spot, cut: cut)
+                } else if let o = output, o.isInCallMode {
                     Text("call mode: up to \(Levels.khz(o.sampleRate / 2)) kHz").font(.system(size: 10.pt)).foregroundStyle(.red)
                 } else if let o = output, o.sampleRate > 0 {
                     Text("\(Levels.khz(o.sampleRate)) kHz \(o.channels >= 2 ? "stereo" : "mono")")
@@ -51,63 +82,131 @@ struct LevelsCard: View {
                 }
             }
             .padding(.top, Theme.xs)
-            let cut = output.flatMap { $0.isInCallMode ? Levels.cutBand(outputRate: $0.sampleRate) : nil }
-            Spectrum(bands: r.bands, cutBand: cut).frame(height: 44.pt)
+            Spectrum(levels: levels, cut: cut, pointed: { if case .band(let i) = spot { return i }; return nil }())
+                .frame(height: 48.pt)
+                .overlay { Slots(count: Levels.bandCount) { set($0.map(Spot.band), over: isBand) } }
                 .hint(cut != nil ? "The red part is what a call-mode headset drops" : "Loudness from 50 Hz to 20 kHz")
-            HStack {
-                Text("50 Hz")
-                Spacer()
-                if let o = output, cut != nil { Text("\(Levels.khz(o.sampleRate / 2)) kHz").foregroundStyle(.red) }
-                Spacer()
-                Text("20 kHz")
-            }
-            .font(.system(size: 9.pt)).foregroundStyle(.tertiary)
-            .hint(cut != nil ? "The red part is what a call-mode headset drops" : "Lowest and highest pitch shown")
+                .accessibilityLabel("Loudness by pitch")
+            PitchAxis(cut: output.flatMap { cut == nil ? nil : $0.sampleRate / 2 })
 
-            Text(Levels.summary(output: output, mic: r.micStats, micMetering: r.micMetering, outputBlocked: r.outputBlocked))
+            Text(Levels.summary(output: output, mic: f.micStats, micMetering: f.micMetering, outputBlocked: f.outputBlocked))
                 .font(Theme.small).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if r.outputBlocked {
+            if f.outputBlocked {
                 ActionButton(action: .openLink(.audioCapturePrivacy), primary: false) { SystemLink.audioCapturePrivacy.open() }
             }
         }
         .card()
+        .animation(Motion.slow, value: f.micMetering)
     }
 
-    private func meterRow(_ label: String, _ level: Float, _ peak: Float, help: String) -> some View {
+    private func isBand(_ s: Spot?) -> Bool { if case .band = s { return true }; return false }
+    private func isMoment(_ s: Spot?) -> Bool { if case .moment = s { return true }; return false }
+
+    /// Leaving one part can be told after entering the next, so a part only clears its own spot.
+    private func set(_ new: Spot?, over mine: (Spot?) -> Bool) {
+        if new != nil || mine(spot) { spot = new }
+    }
+
+    private func meter(_ label: String, _ source: SegmentMeter.Source, _ mine: Spot, help: String, room: Float? = nil) -> some View {
         GridRow {
-            Text(label).font(Theme.mono).foregroundStyle(.secondary)
-            SegmentMeter(level: level, peak: peak, dim: false).hint(help)
+            Text(label).font(Theme.mono).foregroundStyle(spot == mine ? .primary : .secondary)
+            SegmentMeter(live: (levels, source))
+                .frame(height: 8.pt)
+                .padding(.vertical, 3.5.pt)   // a taller place to point at than the meter itself
+                .contentShape(Rectangle())
+                .onHover { inside in set(inside ? mine : nil) { $0 == mine } }
+                .hint(help)
+                .padding(.vertical, -3.5.pt)
+                .overlay(alignment: .bottomLeading) { if let room { NoiseMarker(at: room).offset(y: 8.pt) } }
+                .accessibilityLabel(help)
         }
     }
 }
 
-/// A row of lit segments: teal, then orange, then red near full scale, with a
-/// tick at the held peak. Dimmed when there is nothing to measure.
-struct SegmentMeter: View {
-    let level: Float
-    let peak: Float
-    let dim: Bool
-    static let segments = 26
+/// Splits its width into equal slots and says which one the pointer is in.
+private struct Slots: View {
+    let count: Int
+    let at: (Int?) -> Void
 
     var body: some View {
-        Canvas { ctx, size in
-            let n = Self.segments
-            let w = size.width / CGFloat(n)
-            for i in 0..<n {
-                let frac = Float(i) / Float(n)
-                let lit = !dim && frac < level
-                let color: Color = !lit ? Theme.well.opacity(1)
-                    : frac > 0.85 ? .red : frac > 0.7 ? .orange : Theme.teal
-                let rect = CGRect(x: CGFloat(i) * w, y: 0, width: w - 2, height: size.height)
-                ctx.fill(Path(roundedRect: rect, cornerRadius: 1.5.pt), with: .color(color))
-            }
-            if !dim, peak > 0.01 {
-                let x = min(size.width - 2, size.width * CGFloat(peak))
-                ctx.fill(Path(CGRect(x: x, y: -1, width: 2.pt, height: size.height + 2)), with: .color(.primary))
+        GeometryReader { geo in
+            Color.clear.contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let p): at(min(count - 1, max(0, Int(p.x / max(1, geo.size.width) * CGFloat(count)))))
+                    case .ended: at(nil)
+                    }
+                }
+        }
+    }
+}
+
+/// The reading under the pointer. Four times a second is as fast as a number can be read.
+private struct Readout: View {
+    let levels: LevelMonitor
+    let spot: LevelsCard.Spot
+    let cut: Int?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            Text(words).font(.system(size: 10.pt, weight: .medium).monospacedDigit())
+                .foregroundStyle(lost ? Color.red : Color.primary).lineLimit(1)
+        }
+    }
+
+    private var lost: Bool { if case .band(let i) = spot, let cut { return i >= cut }; return false }
+
+    private var words: String {
+        let r = levels.reading
+        func meter(_ v: Float, _ peak: Float) -> String {
+            v <= 0 && peak <= 0 ? "silent" : "\(Levels.db(unit: v)) dB, peak \(Levels.db(unit: peak))"
+        }
+        switch spot {
+        case .left: return "left " + meter(r.left, r.peakLeft)
+        case .right: return "right " + meter(r.right, r.peakRight)
+        case .mic: return r.micMetering ? "mic " + meter(r.mic, r.micPeak) : "no app is using the mic"
+        case .band(let i):
+            let hz = Levels.bandHz(i), v = r.bands.indices.contains(i) ? r.bands[i] : 0
+            let level = lost ? "lost in call mode" : v <= 0.01 ? "silent" : "\(Levels.db(unit: v, floor: -90)) dB"
+            return "\(Levels.pitch(hz)) · \(Levels.pitchName(hz)) · \(level)"
+        case .moment(let slot):
+            let ago = Int((Double(LevelMonitor.moments - 1 - slot) * LevelMonitor.momentSeconds).rounded())
+            let when = ago == 0 ? "now" : "\(ago) s ago"
+            let i = slot - (LevelMonitor.moments - r.micHistory.count)
+            guard r.micHistory.indices.contains(i) else { return "\(when) · not measured" }
+            let db = Levels.db(unit: r.micHistory[i])
+            guard let room = r.micStats.map({ Int($0.roomDB.rounded()) }) else { return "\(when) · \(db) dB" }
+            return db - room < 4 ? "\(when) · the room" : "\(when) · \(db - room) dB above the room"
+        }
+    }
+}
+
+/// Pitches under the spectrum, each where it falls.
+private struct PitchAxis: View {
+    /// Where the output stops, in Hz, when that is inside the range.
+    let cut: Double?
+    private static let marks: [Double] = [50, 200, 1_000, 5_000, 20_000]
+
+    var body: some View {
+        GeometryReader { geo in
+            ForEach(shown, id: \.self) { hz in
+                let part = log(hz / Levels.lowHz) / log(Levels.highHz / Levels.lowHz)
+                Text(hz < 1_000 ? "\(Int(hz)) Hz" : "\(Levels.khz(hz)) kHz")
+                    .foregroundStyle(hz == cut ? AnyShapeStyle(Color.red) : AnyShapeStyle(.tertiary))
+                    .fixedSize()
+                    .frame(width: 0, alignment: part < 0.01 ? .leading : part > 0.99 ? .trailing : .center)
+                    .offset(x: geo.size.width * CGFloat(part))
             }
         }
-        .frame(height: 8.pt)
+        .font(.system(size: 9.pt))
+        .frame(height: 11.pt)
+    }
+
+    /// The red mark takes the place of any grey one it would touch.
+    private var shown: [Double] {
+        guard let cut else { return Self.marks }
+        return Self.marks.filter { abs(log($0 / cut)) > 1.1 } + [cut]
     }
 }
 
@@ -122,74 +221,5 @@ private struct NoiseMarker: View {
                 .offset(x: geo.size.width * CGFloat(at) - 3)
         }
         .frame(height: 7.pt)
-    }
-}
-
-/// Mic loudness over the last 30 s as a filled line, with the room's noise
-/// floor dashed across it.
-private struct MicHistory: View {
-    let points: [Float]
-    let room: Float?
-
-    var body: some View {
-        Canvas { ctx, size in
-            guard points.count > 1 else { return }
-            let step = size.width / CGFloat(max(1, 85))
-            var line = Path()
-            for (i, v) in points.enumerated() {
-                let p = CGPoint(x: CGFloat(i) * step, y: size.height * (1 - CGFloat(v)))
-                i == 0 ? line.move(to: p) : line.addLine(to: p)
-            }
-            var fill = line
-            fill.addLine(to: CGPoint(x: CGFloat(points.count - 1) * step, y: size.height))
-            fill.addLine(to: CGPoint(x: 0, y: size.height))
-            fill.closeSubpath()
-            ctx.fill(fill, with: .linearGradient(Gradient(colors: [Theme.teal.opacity(0.5), Theme.teal.opacity(0)]),
-                                                 startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
-            ctx.stroke(line, with: .color(Theme.teal), lineWidth: 1.2)
-            if let room {
-                let y = size.height * (1 - CGFloat(room))
-                var dash = Path()
-                dash.move(to: CGPoint(x: 0, y: y))
-                dash.addLine(to: CGPoint(x: size.width, y: y))
-                ctx.stroke(dash, with: .color(.secondary), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
-            }
-        }
-    }
-}
-
-/// Spectrum bars from 50 Hz to 20 kHz. Bars from `cutBand` up are hatched in
-/// red over a red wash: the range a call-mode headset can't carry.
-private struct Spectrum: View {
-    let bands: [Float]
-    let cutBand: Int?
-
-    var body: some View {
-        Canvas { ctx, size in
-            let n = bands.count
-            guard n > 0 else { return }
-            let w = size.width / CGFloat(n)
-            if let cut = cutBand {
-                let x = CGFloat(cut) * w
-                ctx.fill(Path(roundedRect: CGRect(x: x, y: 0, width: size.width - x, height: size.height), cornerRadius: 4.pt),
-                         with: .color(.red.opacity(0.14)))
-                var line = Path()
-                line.move(to: CGPoint(x: x, y: 0))
-                line.addLine(to: CGPoint(x: x, y: size.height))
-                ctx.stroke(line, with: .color(.red), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
-            }
-            for (i, v) in bands.enumerated() {
-                let h = max(2, size.height * CGFloat(v))
-                let rect = CGRect(x: CGFloat(i) * w + 1, y: size.height - h, width: w - 2, height: h)
-                let bar = Path(roundedRect: rect, cornerRadius: 1.2.pt)
-                if let cut = cutBand, i >= cut {
-                    ctx.fill(bar, with: .color(.red.opacity(0.25)))
-                    ctx.stroke(bar, with: .color(.red.opacity(0.8)), lineWidth: 0.6)
-                } else {
-                    ctx.fill(bar, with: .linearGradient(Gradient(colors: [Theme.teal, Theme.indigo]),
-                                                        startPoint: CGPoint(x: 0, y: size.height), endPoint: CGPoint(x: 0, y: 0)))
-                }
-            }
-        }
     }
 }

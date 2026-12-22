@@ -11,6 +11,10 @@ import Foundation
 /// system-audio tap, which asks once for "System Audio Recording". The mic is
 /// read only while another app is already recording from it, so metering never
 /// opens a mic by itself (on a Bluetooth headset that would force call mode).
+///
+/// Readings arrive twenty times a second. They go to `ticks`, which only the
+/// meters listen to; the card's words follow `facts`, which change a few times
+/// a minute. Publishing every reading redrew the whole card each time.
 @MainActor
 final class LevelMonitor: ObservableObject {
     struct Reading: Equatable {
@@ -18,7 +22,7 @@ final class LevelMonitor: ObservableObject {
         var peakLeft: Float = 0, peakRight: Float = 0
         var bands: [Float] = Array(repeating: 0, count: Levels.bandCount)
         var mic: Float = 0, micPeak: Float = 0
-        /// Mic loudness over the last 30 s, oldest first, 0...1.
+        /// Mic loudness over the last 30 s, oldest first, 0...1, one point for each `momentSeconds`.
         var micHistory: [Float] = []
         var micStats: Levels.MicStats?
         var micMetering = false
@@ -33,15 +37,33 @@ final class LevelMonitor: ObservableObject {
             r.bands = Levels.bandEdges().dropLast().map { f in
                 Float(max(0.08, exp(-pow(log(f / 900), 2) / 3.2) * 0.95 + (f > 3000 && f < 9000 ? 0.22 : 0)))
             }
-            r.micHistory = (0..<86).map { i in Float(0.15 + 0.55 * abs(sin(Double(i) / 4) * sin(Double(i) / 11))) }
-            r.micStats = Levels.MicStats(roomDB: -71, voiceDB: -23)
+            r.micHistory = (0..<moments).map { i in Float(0.15 + 0.55 * abs(sin(Double(i) / 4) * sin(Double(i) / 11))) }
+            r.micStats = Levels.MicStats(roomDB: -48, voiceDB: -23)
             r.micMetering = true
             r.outputRunning = true
             return r
         }()
     }
 
-    @Published private(set) var reading = Reading()
+    /// The slow part of a reading: what the card says in words.
+    struct Facts: Equatable {
+        var micMetering = false, outputBlocked = false
+        var micStats: Levels.MicStats?
+
+        init(_ r: Reading = Reading()) {
+            (micMetering, outputBlocked) = (r.micMetering, r.outputBlocked)
+            micStats = r.micStats.map { .init(roomDB: $0.roomDB.rounded(), voiceDB: $0.voiceDB.rounded()) }
+        }
+    }
+
+    /// How much sound one point of `micHistory` covers, and how many points make 30 s.
+    static let blocksPerMoment = 7
+    static let momentSeconds = 0.05 * Double(blocksPerMoment)
+    static let moments = 86
+
+    private(set) var reading = Reading()
+    let ticks = PassthroughSubject<Reading, Never>()
+    @Published private(set) var facts = Facts()
 
     private let model: DoctorModel
     private var subscription: AnyCancellable?
@@ -60,6 +82,15 @@ final class LevelMonitor: ObservableObject {
     init(model: DoctorModel, fixed: Reading) {
         self.model = model
         self.reading = fixed
+        self.facts = Facts(fixed)
+    }
+
+    private func show(_ r: Reading) {
+        guard r != reading else { return }
+        reading = r
+        ticks.send(r)
+        let f = Facts(r)
+        if f != facts { facts = f }
     }
 
     func start() {
@@ -67,27 +98,36 @@ final class LevelMonitor: ObservableObject {
         subscription = model.$snapshot.sink { [weak self] snap in
             MainActor.assumeIsolated { self?.follow(snap) }
         }
-        // macOS stops delivering output audio when nothing plays, so readings
-        // just stop arriving. Let the bars fall on their own when that happens.
-        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+    }
+
+    // macOS stops delivering output audio when nothing plays, so readings just
+    // stop arriving. This runs from the first sound until the bars have fallen.
+    private var settleTimer: Timer?
+    private var lastOutputAt = Date.distantPast
+
+    private func watchForQuiet() {
+        guard settleTimer == nil else { return }
+        let t = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.settleIfQuiet() }
         }
+        t.tolerance = 0.1
         RunLoop.main.add(t, forMode: .common)
         settleTimer = t
     }
-
-    private var settleTimer: Timer?
-    private var lastOutputAt = Date.distantPast
 
     private func settleIfQuiet() {
         guard Date().timeIntervalSince(lastOutputAt) > 0.3 else { return }
         var r = reading
         r.left = 0
         r.right = 0
-        r.bands = r.bands.map { $0 * 0.7 < 0.01 ? 0 : $0 * 0.7 }
+        r.bands = Array(repeating: 0, count: Levels.bandCount)
         if Date().timeIntervalSince(peakAt.left) > 2 { r.peakLeft = 0 }
         if Date().timeIntervalSince(peakAt.right) > 2 { r.peakRight = 0 }
-        if r != reading { reading = r }
+        show(r)
+        if r.peakLeft == 0, r.peakRight == 0 {
+            settleTimer?.invalidate()
+            settleTimer = nil
+        }
     }
 
     func stop() {
@@ -100,12 +140,13 @@ final class LevelMonitor: ObservableObject {
         mic = nil
         outputDeviceID = nil
         silentSince = nil
-        reading = Reading()
+        show(Reading())
     }
 
     /// Keep the output tap on the current output and the mic reader on a mic
     /// someone else is recording from; stop either when that no longer holds.
     private func follow(_ snap: AudioSnapshot) {
+        var r = reading
         if outputDeviceID != snap.defaultOutputID {
             output?.stop()
             outputDeviceID = snap.defaultOutputID
@@ -116,7 +157,7 @@ final class LevelMonitor: ObservableObject {
                     MainActor.assumeIsolated { self?.took(left: l, right: r, bands: bands, silent: silent) }
                 }
             }
-            reading.outputRunning = output != nil
+            r.outputRunning = output != nil
         }
         let wanted = Levels.micToMeter(snap)
         if mic?.deviceID != wanted {
@@ -126,14 +167,44 @@ final class LevelMonitor: ObservableObject {
                     DispatchQueue.main.async { MainActor.assumeIsolated { self?.took(micDB: blockDB) } }
                 }
             }
-            reading.micMetering = mic != nil
-            reading.micHistory = []
-            reading.micStats = nil
+            r.micMetering = mic != nil
+            r.micHistory = []
+            r.micStats = nil
+            (r.mic, r.micPeak) = (0, 0)
             micBlocks = []
+            sinceMoment = 0
+            // A mic can refuse while it is changing hands. The snapshot may not change again, so ask once more.
+            if wanted != nil, mic == nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.subscription != nil, self.mic == nil else { return }
+                        self.follow(self.model.snapshot)
+                    }
+                }
+            }
         }
         // Silence only counts against permission while some app is playing.
         let playing = snap.clients.contains { $0.isPlaying && $0.isNotable }
-        if !playing { silentSince = nil; reading.outputBlocked = false }
+        if !playing { silentSince = nil; r.outputBlocked = false }
+        show(r)
+    }
+
+    /// Made-up sound for `--probe-cost`: a steady 20 readings a second from the
+    /// output and the mic, taken the same way as real ones. Opens nothing.
+    func rehearse() {
+        reading.micMetering = true
+        var n = 0.0
+        let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                n += 1
+                let beat = Float(0.55 + 0.3 * sin(n / 3) * cos(n / 7))
+                let bands = (0..<Levels.bandCount).map { Float(0.45 + 0.4 * sin(Double($0) / 5 + n / 4)) }
+                self.took(left: beat, right: beat * 0.92, bands: bands, silent: false)
+                self.took(micDB: -45 + 25 * Float(sin(n / 9) * sin(n / 23)))
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
     }
 
     private var peakAt: (left: Date, right: Date) = (.distantPast, .distantPast)
@@ -148,7 +219,7 @@ final class LevelMonitor: ObservableObject {
         if left >= r.peakLeft || now.timeIntervalSince(peakAt.left) > 2 { r.peakLeft = left; peakAt.left = now }
         if right >= r.peakRight || now.timeIntervalSince(peakAt.right) > 2 { r.peakRight = right; peakAt.right = now }
         // Bars rise at once and sink gently, so the spectrum reads instead of flickering.
-        r.bands = zip(bands, r.bands).map { max($0, $1 * 0.82) }
+        r.bands = zip(bands, r.bands).map { max($0, $1 < 0.01 ? 0 : $1 * 0.82) }
         let appsPlaying = model.snapshot.clients.contains { $0.isPlaying && $0.isNotable }
         if silent && appsPlaying {
             silentSince = silentSince ?? now
@@ -157,26 +228,33 @@ final class LevelMonitor: ObservableObject {
             silentSince = nil
             r.outputBlocked = false
         }
-        reading = r
+        show(r)
+        if !silent { watchForQuiet() }
     }
 
     /// Loudness of the last 30 s of 50 ms mic blocks, in dBFS.
     private var micBlocks: [Float] = []
+    private var sinceMoment = 0
     private var micPeakAt = Date.distantPast
 
     private func took(micDB: Float) {
         let now = Date()
         micBlocks.append(micDB)
-        if micBlocks.count > 600 { micBlocks.removeFirst(micBlocks.count - 600) }
+        let most = Self.moments * Self.blocksPerMoment
+        if micBlocks.count > most { micBlocks.removeFirst(micBlocks.count - most) }
         var r = reading
         r.mic = Levels.unit(db: micDB)
         if r.mic >= r.micPeak || now.timeIntervalSince(micPeakAt) > 2 { r.micPeak = r.mic; micPeakAt = now }
-        // 90 points across 30 s: the loudest block in each third of a second.
-        r.micHistory = stride(from: 0, to: micBlocks.count, by: 7).map { i in
-            Levels.unit(db: micBlocks[i..<min(i + 7, micBlocks.count)].max() ?? -120)
+        // One point is the loudest block in a third of a second. A point is added
+        // when it is whole and never changed after, so the strip moves and does not shimmer.
+        sinceMoment += 1
+        if sinceMoment == Self.blocksPerMoment {
+            sinceMoment = 0
+            r.micHistory.append(Levels.unit(db: micBlocks.suffix(Self.blocksPerMoment).max() ?? -120))
+            if r.micHistory.count > Self.moments { r.micHistory.removeFirst() }
+            r.micStats = Levels.micStats(blockDBs: micBlocks)
         }
-        r.micStats = Levels.micStats(blockDBs: micBlocks)
-        reading = r
+        show(r)
     }
 }
 

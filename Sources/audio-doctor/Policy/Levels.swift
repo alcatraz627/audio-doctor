@@ -78,6 +78,29 @@ enum Levels {
         return bandEdges().firstIndex { $0 >= top }.map { min($0, bandCount) }
     }
 
+    /// The other way from `unit`: how many dBFS a bar of this height stands for.
+    static func db(unit: Float, floor: Float = -60) -> Int { Int((floor - unit * floor).rounded()) }
+
+    /// The middle of one spectrum bar, in Hz.
+    static func bandHz(_ i: Int) -> Double { lowHz * pow(highHz / lowHz, (Double(i) + 0.5) / Double(bandCount)) }
+
+    /// What lives at this pitch, in the words a listener would use.
+    static func pitchName(_ hz: Double) -> String {
+        switch hz {
+        case ..<250: return "bass"
+        case ..<500: return "warmth"
+        case ..<2_000: return "voice"
+        case ..<4_000: return "clear speech"
+        case ..<8_000: return "s, f and t"
+        default: return "air"
+        }
+    }
+
+    /// "240 Hz", "1.6 kHz".
+    static func pitch(_ hz: Double) -> String {
+        hz < 1_000 ? "\(Int((hz / 10).rounded()) * 10) Hz" : String(format: "%.1f kHz", hz / 1_000)
+    }
+
     /// The one line under the card, saying what you hear and how clear the mic is.
     static func summary(output: DeviceInfo?, mic: MicStats?, micMetering: Bool, outputBlocked: Bool) -> String {
         var parts: [String] = []
