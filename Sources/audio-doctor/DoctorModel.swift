@@ -90,7 +90,7 @@ final class DoctorModel: ObservableObject {
     @Published private(set) var readStuck = false
     @Published var settings: DoctorSettings {
         didSet {
-            guard settings != oldValue else { return }
+            guard settings != oldValue, !posed else { return }   // a posed desk is never saved over the real lists
             SettingsStore.save(settings)
             scheduleRefresh()
         }
@@ -107,6 +107,9 @@ final class DoctorModel: ObservableObject {
     /// Settle time after waking from sleep before anything is corrected.
     static let wakeSettle: TimeInterval = 10
 
+    /// When the devices were last read. Not published: nothing is drawn again just because time passed.
+    private(set) var readAt = Date.distantPast
+
     private let audio = AudioSystem()
     private let readQueue = DispatchQueue(label: "audio-doctor.read", qos: .userInitiated)
     private var reading = false
@@ -115,6 +118,7 @@ final class DoctorModel: ObservableObject {
     private var refreshScheduled = false
     private var pollTimer: Timer?
     private var wakeTimer: Timer?
+    private var slowTimer: Timer?
     private var started = false
 
     private var governor = Governor()
@@ -173,6 +177,27 @@ final class DoctorModel: ObservableObject {
         self.readStuck = readStuck
     }
 
+    /// For `--capture` renders only: a desk of made-up devices, apps and events, so every
+    /// state can be looked at without owning the headset or starting a call.
+    func poseForCapture(_ scene: Scene) {
+        posed = true
+        settings = scene.settings
+        snapshot = scene.snapshot
+        history = scene.history
+        log = scene.log
+        overrides = scene.overrides
+        (outputVolume, outputVolumeSettable, outputMuted) = (scene.volume, scene.volume != nil, false)
+        lastHeal = scene.lastHeal
+        for d in Direction.allCases {
+            explanations[d] = Healer.explain(d, devices: snapshot.devices, current: snapshot.current(d), settings: settings,
+                                             override: overrides[d], activeOutput: snapshot.current(.output), healing: true,
+                                             paused: false, blocked: [])
+        }
+        var state = DoctorState()
+        state.overrides = overrides
+        findings = Diagnosis.findings(snapshot, settings: settings, state: state).sorted { $0.severity > $1.severity }
+    }
+
     /// What to do when a read never returns.
     static let stuckReadAdvice = "Can't read audio devices. Reconnect any USB or Bluetooth device that just changed, then quit and reopen Audio Doctor"
 
@@ -189,6 +214,7 @@ final class DoctorModel: ObservableObject {
         let poll = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        poll.tolerance = 0.4
         RunLoop.main.add(poll, forMode: .common)
         pollTimer = poll
 
@@ -198,6 +224,10 @@ final class DoctorModel: ObservableObject {
         }
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.didWake() }
+        }
+        // Coming back from System Settings, Launch at login may have been allowed there.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.objectWillChange.send() }
         }
         note(.info, observeOnly ? "Started in observe-only mode" : "Started")
         refresh()
@@ -231,20 +261,17 @@ final class DoctorModel: ObservableObject {
         if reading { readAgain = true; return }
         reading = true
         let started = Date()
-        let slowCheck = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.slowRead = true } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: slowCheck)
-        let stuckCheck = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.readStuck = true } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: stuckCheck)
+        watchRead(since: started)
         let audio = self.audio
         readQueue.async { [weak self] in
             let snap = audio.snapshot()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    slowCheck.cancel()
-                    stuckCheck.cancel()
-                    self.slowRead = false
-                    self.readStuck = false
+                    self.slowTimer?.invalidate()
+                    self.slowTimer = nil
+                    self.set(\.slowRead, false)
+                    self.set(\.readStuck, false)
                     if Date().timeIntervalSince(started) > 2 {
                         self.note(.warning, "Reading audio devices took \(Int(Date().timeIntervalSince(started))) s; a device may be misbehaving")
                     }
@@ -259,6 +286,27 @@ final class DoctorModel: ObservableObject {
         }
     }
 
+    /// Say when a read is slow, and later when it is stuck. A timer that is
+    /// stopped never fires, where a cancelled block still wakes the app.
+    private func watchRead(since started: Date) {
+        slowTimer?.invalidate()
+        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.set(\.slowRead, true)
+                if Date().timeIntervalSince(started) >= 10 { self.set(\.readStuck, true) }
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        slowTimer = t
+    }
+
+    /// Set something the screens watch, only when it is different. Setting a published
+    /// value redraws every open screen, and a read every two seconds rarely finds a change.
+    private func set<V: Equatable>(_ key: ReferenceWritableKeyPath<DoctorModel, V>, _ value: V) {
+        if self[keyPath: key] != value { self[keyPath: key] = value }
+    }
+
     private func apply(_ fresh: AudioSnapshot) {
         let now = Date()
         let previous = snapshot
@@ -267,7 +315,8 @@ final class DoctorModel: ObservableObject {
         pendingDeviceListChange = false
         let isFirst = previous.takenAt == .distantPast
 
-        if settings.learn(from: snap.devices) { /* didSet saves */ }
+        var learned = settings
+        if learned.learn(from: snap.devices) { settings = learned }
         trackArrivals(previous: previous, current: snap, now: now)
         dropVanishedPins(snap, now: now)
         if isFirst {
@@ -295,7 +344,8 @@ final class DoctorModel: ObservableObject {
         if canHeal(now: now) {
             heal(&snap, now: now)
         }
-        snapshot = snap
+        readAt = snap.takenAt
+        if isFirst || !snap.sameContent(as: snapshot) { snapshot = snap }
         readVolume(snap)
         recordHistory(snap, now: now)
         trackCallMode(snap, now: now)
@@ -311,12 +361,12 @@ final class DoctorModel: ObservableObject {
 
     private func readVolume(_ snap: AudioSnapshot) {
         guard let out = snap.current(.output) else {
-            outputVolume = nil
+            set(\.outputVolume, nil)
             return
         }
-        outputVolume = audio.volume(out)
-        outputVolumeSettable = audio.volumeSettable(out)
-        outputMuted = audio.isMuted(out)
+        set(\.outputVolume, audio.volume(out))
+        set(\.outputVolumeSettable, audio.volumeSettable(out))
+        set(\.outputMuted, audio.isMuted(out))
     }
 
     private func trackArrivals(previous: AudioSnapshot, current: AudioSnapshot, now: Date) {
@@ -569,7 +619,7 @@ final class DoctorModel: ObservableObject {
                                   override: overrides[d], activeOutput: snapshot.current(.output), healing: isHealing,
                                   paused: governor.isPaused(d, now: now), blocked: blocked)
         }
-        explanations = e
+        set(\.explanations, e)
     }
 
     private func updateFindings(now: Date) {
@@ -608,7 +658,7 @@ final class DoctorModel: ObservableObject {
                 return f
             }
         }
-        findings = found.sorted { $0.severity > $1.severity }
+        set(\.findings, found.sorted { $0.severity > $1.severity })
     }
 
     private func addNotice(_ f: Finding, for seconds: TimeInterval) {
@@ -625,7 +675,13 @@ final class DoctorModel: ObservableObject {
         log.insert(entry, at: 0)
         trimLog()
         if let h = logFile, let data = "\(Self.stamp.string(from: entry.at))  [\(kind.label)] \(text)\n".data(using: .utf8) {
-            h.write(data)
+            // Another copy may have written since, so find the end each time.
+            let end = (try? h.seekToEnd()) ?? 0
+            try? h.write(contentsOf: data)
+            if end > Self.logLimit {
+                try? h.close()
+                logFile = Self.openLogFile()
+            }
         }
         return entry.id
     }
@@ -638,7 +694,9 @@ final class DoctorModel: ObservableObject {
     }
 
     static let logURL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Logs/Audio Doctor/activity.log")
+        // Only the installed app writes the owner's log; a test copy keeps its own.
+        .appendingPathComponent("Library/Logs/Audio Doctor/"
+            + (Bundle.main.bundleIdentifier == "dev.audio-doctor.menubar" ? "activity.log" : "activity-dev.log"))
 
     private static let stamp: DateFormatter = {
         let f = DateFormatter()
@@ -646,11 +704,13 @@ final class DoctorModel: ObservableObject {
         return f
     }()
 
-    /// The full log on disk, rotated at 2 MB so it never grows without bound.
+    private static let logLimit = 2_000_000
+
+    /// The full log on disk, turned over at 2 MB so it never grows without bound.
     private static func openLogFile() -> FileHandle? {
         let fm = FileManager.default
         try? fm.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let size = (try? fm.attributesOfItem(atPath: logURL.path))?[.size] as? Int, size > 2_000_000 {
+        if let size = (try? fm.attributesOfItem(atPath: logURL.path))?[.size] as? Int, size > logLimit {
             let old = logURL.deletingPathExtension().appendingPathExtension("1.log")
             try? fm.removeItem(at: old)
             try? fm.moveItem(at: logURL, to: old)

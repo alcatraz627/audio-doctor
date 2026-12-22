@@ -95,11 +95,13 @@ enum IconArt {
         return rep
     }
 
-    static func appIconImage() -> NSImage {
+    /// Drawn once: a picture this size is 4 MB, and the panel asks for it each time it is redrawn.
+    static func appIconImage() -> NSImage { shared }
+    private static let shared: NSImage = {
         let img = NSImage(size: NSSize(width: 512, height: 512))
-        img.addRepresentation(appIcon(pixels: 1024))
+        for pixels in [128, 1024] { img.addRepresentation(appIcon(pixels: pixels)) }
         return img
-    }
+    }()
 
     /// `audio-doctor --render-icon <dir>`: write an .iconset for iconutil.
     static func writeIconset(to dir: URL) throws {

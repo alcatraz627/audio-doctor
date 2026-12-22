@@ -21,12 +21,18 @@ enum Bluetooth {
     private static var cachedNames: [String] = []
     private static var cachedAt = Date.distantPast
 
-    /// Paired device names, cached for a minute so views can ask freely.
-    static func pairedNames() -> [String] {
+    /// False in a run that only draws pictures, so it never puts a permission question on the screen.
+    static var mayAsk = true
+
+    /// Paired device names, kept for a minute. Read away from the main thread: the first
+    /// read waits for as long as macOS's Bluetooth question goes unanswered.
+    static func pairedNames() async -> [String] {
+        guard mayAsk else { return [] }
         if Date().timeIntervalSince(cachedAt) > 60 {
-            let devices = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
-            cachedNames = devices.compactMap { $0.name }.sorted()
-            cachedAt = Date()
+            let names = await Task.detached {
+                ((IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []).compactMap { $0.name }.sorted()
+            }.value
+            (cachedNames, cachedAt) = (names, Date())
         }
         return cachedNames
     }
