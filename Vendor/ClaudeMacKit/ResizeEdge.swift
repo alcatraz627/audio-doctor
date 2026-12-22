@@ -34,6 +34,8 @@ public final class ResizeEdge: NSView {
     private var over = false
     private var grab: (part: Part, mouse: NSPoint, frame: NSRect)?
     private let rim = CAShapeLayer(), bar = CAShapeLayer()
+    /// Whether the window had a shadow before the glow took its place.
+    private var shadowed = false
 
     public init(_ content: NSView) {
         self.content = content
@@ -205,9 +207,18 @@ public final class ResizeEdge: NSView {
         }
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.14)
-        rim.opacity = over || !hot.isEmpty ? 0.45 : 0
+        rim.opacity = lit ? 0.45 : 0
         bar.opacity = hot.isEmpty ? 0 : 1
         CATransaction.commit()
+        shade()
+    }
+    private var lit: Bool { over || !hot.isEmpty }
+
+    /// macOS draws a window's shadow round everything in it, the glow too, which gives the glow a hard dark outline.
+    /// So the window goes without its shadow while the glow shows.
+    private func shade() {
+        guard let w = window else { return }
+        if lit, w.hasShadow { shadowed = true; w.hasShadow = false } else if !lit, shadowed { shadowed = false; w.hasShadow = true }
     }
 
     private func draw() {
