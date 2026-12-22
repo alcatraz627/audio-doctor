@@ -10,6 +10,8 @@ Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.pli
   and why each device is in use, above the switches that decide it.
 - Theme (System, Light, Dark) and text size (small, medium, large), at the foot of
   the Settings sidebar. The panel, the hover card and both windows follow.
+- The header in Settings is live: a strip of sound as tall as the volume, which dances
+  while an app plays or records. The bars under the pointer jump up.
 - An About page: what the app costs, what changed in each version, links, where its
   files are, and a check for updates that runs only when pressed.
 - A standard menu bar while the Doctor window is open: Cmd-Q quits, Cmd-W closes
@@ -21,6 +23,10 @@ Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.pli
 - The Doctor window's Settings tab is now that window. Every switch moved with it.
 - The menu panel and the hover card use the system's translucent backdrop, like
   other macOS menus.
+
+### Fixed
+- The hover card on the menu bar icon opens. It never had, in any version.
+- Clicking the icon while the panel is open closes it, and no longer opens it again at once.
 
 ## 0.1.0
 

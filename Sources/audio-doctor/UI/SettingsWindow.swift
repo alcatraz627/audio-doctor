@@ -57,16 +57,6 @@ struct LiveMark: View {
     }
 }
 
-/// Two waves: one as high as the volume, one that rises while an app plays or records.
-struct SoundWaves: View {
-    @ObservedObject var model: DoctorModel
-    var body: some View {
-        let busy = model.snapshot.clients.contains { $0.isPlaying || $0.isRecording }
-        SettingsKit.Backdrop(levels: [Double(model.outputMuted ? 0 : model.outputVolume ?? 0.4), busy ? 0.75 : 0.2],
-                             tints: [NSColor(Theme.teal), NSColor(Theme.indigo)])
-    }
-}
-
 @MainActor
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private let model: DoctorModel
@@ -120,12 +110,12 @@ struct SettingsView: View {
     var body: some View {
         SettingsKit.Shell(Self.facts, pages: Self.pages, chosen: fixed.map(Binding.constant) ?? $saved,
                           look: $looks.look, size: $looks.size,
-                          icon: { LiveMark(model: model) }, back: { SoundWaves(model: model) }) { page in
+                          icon: { LiveMark(model: model) }, back: { LevelBars(model: model) }) { page in
             switch page {
             case "general": GeneralPage(model: model)
             case "look": LookPage(model: model)
             case "about":
-                SettingsKit.About(Self.facts, icon: { LiveMark(model: model) }, back: { SoundWaves(model: model) },
+                SettingsKit.About(Self.facts, icon: { LiveMark(model: model) }, back: { LevelBars(model: model) },
                                   checker: { SettingsKit.UpdateButton(Self.facts) })
             default: HealingPage(model: model)
             }
