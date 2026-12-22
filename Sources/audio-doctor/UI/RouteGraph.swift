@@ -4,68 +4,46 @@ import SwiftUI
 /// middle, speakers and headphones on the right.
 ///
 /// Devices in use carry the brand ring; others are dimmed but present, with
-/// their rank on your list. Particles stream along routes that carry sound
-/// right now; the plain default route (mic → Mac → speaker) breathes slowly
-/// when nothing is playing. Call mode turns a route red.
+/// their rank on your list. Sound moves along the routes that carry it right
+/// now; with nothing playing, the default route is a drifting dashed line.
+/// Call mode turns a route red. The pointer on a box picks out everything that
+/// box is joined to and quiets the rest.
 struct RouteGraph: View {
     let snapshot: AudioSnapshot
     let settings: DoctorSettings
     var compact = false
+    /// The box the pointer is on, for a screen that lights it from elsewhere too.
+    var pointed: Binding<String?>?
+    @State private var own: String?
 
     var body: some View {
         let layout = GraphLayout(snapshot, settings: settings, compact: compact)
+        let at = pointed?.wrappedValue ?? own
         GeometryReader { geo in
             let g = layout.placed(in: geo.size)
+            let route = at.flatMap { layout.route(through: $0) }
             ZStack(alignment: .topLeading) {
-                TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
-                    Canvas { ctx, _ in
-                        let t = tl.date.timeIntervalSinceReferenceDate
-                        for e in g.edges { draw(e, t: t, in: &ctx) }
-                    }
-                }
+                RouteFlow(edges: g.edges, lit: route?.edges, compact: compact)
                 ForEach(g.nodes) { n in
-                    GraphNodeView(node: n, compact: compact)
+                    GraphNodeView(node: n, compact: compact, pointed: at == n.id,
+                                  quiet: route.map { !$0.nodes.contains(n.id) } ?? false)
                         .frame(width: n.rect.width, height: n.rect.height)
+                        .onHover { inside in point(inside ? n.id : nil, leaving: n.id) }
                         .position(x: n.rect.midX, y: n.rect.midY)
+                        .transition(.opacity)
                 }
             }
-            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: g.signature)
+            .animation(Motion.move, value: g.signature)
+            .animation(Motion.fast, value: at)
         }
         .frame(height: layout.height)
     }
 
-    private func draw(_ e: GraphEdge, t: Double, in ctx: inout GraphicsContext) {
-        var path = Path()
-        path.move(to: e.from)
-        path.addCurve(to: e.to, control1: e.c1, control2: e.c2)
-        let width: CGFloat = compact ? 1.6 : 2.2
-        switch e.kind {
-        case .standby:
-            // The default route with nothing playing: a slow breath, no particles.
-            let breath = 0.45 + 0.3 * (sin(t * 1.6) + 1) / 2
-            ctx.stroke(path, with: .linearGradient(Gradient(colors: [Theme.teal.opacity(breath), Theme.indigo.opacity(breath)]),
-                                                   startPoint: e.from, endPoint: e.to),
-                       style: StrokeStyle(lineWidth: width, lineCap: .round, dash: [3, 4], dashPhase: CGFloat(-t * 6)))
-        case .active, .call:
-            let hot = e.kind == .call
-            let shading: GraphicsContext.Shading = hot
-                ? .color(.red.opacity(0.55))
-                : .linearGradient(Gradient(colors: [Theme.teal.opacity(0.7), Theme.indigo.opacity(0.7)]), startPoint: e.from, endPoint: e.to)
-            ctx.stroke(path, with: shading, style: StrokeStyle(lineWidth: width, lineCap: .round))
-            // Particles: evenly spaced, each fading in and out along the way.
-            let count = compact ? 3 : 5
-            let speed = hot ? 0.28 : 0.55
-            for k in 0..<count {
-                let p = (t * speed + Double(k) / Double(count)).truncatingRemainder(dividingBy: 1)
-                let pt = e.point(at: p)
-                let r: CGFloat = (compact ? 2 : 2.8) * CGFloat(0.7 + 0.3 * sin(p * .pi))
-                let color: Color = hot ? .red : (p < 0.5 ? Theme.teal : Theme.indigo)
-                ctx.fill(Path(ellipseIn: CGRect(x: pt.x - r * 2, y: pt.y - r * 2, width: r * 4, height: r * 4)),
-                         with: .color(color.opacity(0.18 * sin(p * .pi))))
-                ctx.fill(Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)),
-                         with: .color(color.opacity(0.4 + 0.6 * sin(p * .pi))))
-            }
-        }
+    /// Leaving one box can be told after entering the next, so only the box being left clears.
+    private func point(_ id: String?, leaving: String) {
+        let now = pointed?.wrappedValue ?? own
+        if id == nil, now != leaving { return }
+        if let pointed { pointed.wrappedValue = id } else { own = id }
     }
 }
 
@@ -82,14 +60,19 @@ struct GraphNode: Identifiable {
     let rank: Int?
     /// The full text for the hint: the whole name and what the box means, since the box truncates.
     var help = ""
+    /// The app's own icon, in place of the symbol.
+    var icon: NSImage?
     var rect: CGRect = .zero
 }
 
-struct GraphEdge: Identifiable {
+struct GraphEdge: Identifiable, Equatable {
     enum Kind { case active, call, standby }
     let id: String
     let kind: Kind
     var from: CGPoint = .zero, to: CGPoint = .zero, c1: CGPoint = .zero, c2: CGPoint = .zero
+
+    /// Near enough for spacing drops along it: the straight line between the ends.
+    var length: CGFloat { hypot(to.x - from.x, to.y - from.y) }
 
     func point(at t: Double) -> CGPoint {
         let u = 1 - t
@@ -111,6 +94,7 @@ struct GraphLayout {
     var rows: Int { max(mics.count, middle.count, speakers.count, 1) }
     var height: CGFloat { CGFloat(rows) * nodeH + CGFloat(rows - 1) * gap + 4 }
 
+    @MainActor
     init(_ s: AudioSnapshot, settings: DoctorSettings, compact: Bool) {
         self.compact = compact
         let used = Set(s.clients.flatMap { $0.outputDeviceIDs + $0.inputDeviceIDs })
@@ -146,7 +130,7 @@ struct GraphLayout {
             // Before the first read nothing is known, so the Mac is not yet "idle".
             let read = s.takenAt != .distantPast
             middle.append(GraphNode(id: "hub", kind: .hub, title: !read ? "Checking" : known ? "Mac" : "Apps unknown",
-                                    subtitle: !read ? "" : known ? (compact ? "idle" : "nothing in use") : "macOS isn't reporting apps",
+                                    subtitle: !read ? "" : known ? "idle" : "macOS isn't reporting apps",
                                     symbol: "laptopcomputer", inUse: false, callMode: false, active: false, rank: nil,
                                     help: !read ? "Waiting for the first read of your devices"
                                         : known ? "This Mac, with nothing playing or recording" : "macOS isn't reporting which apps use audio"))
@@ -154,11 +138,12 @@ struct GraphLayout {
             if let o = s.current(.output) { links.append(("hub", "spk-\(o.id)", .standby)) }
         }
         for c in shown {
-            let role = [c.isRecording ? "recording" : nil, c.isPlaying ? "playing" : nil].compactMap { $0 }.joined(separator: " · ")
-            middle.append(GraphNode(id: "app-\(c.pid)", kind: .app, title: c.name, subtitle: compact ? "" : role,
+            let role = [c.isRecording ? "recording" : nil, c.isPlaying ? "playing" : nil].compactMap { $0 }.joined(separator: " and ")
+            let short = c.isRecording && c.isPlaying ? "both ways" : role
+            middle.append(GraphNode(id: "app-\(c.pid)", kind: .app, title: c.name, subtitle: compact ? "" : short,
                                     symbol: c.isSystem ? "bell" : c.isSelf ? "stethoscope" : "app.badge",
                                     inUse: false, callMode: false, active: true, rank: nil,
-                                    help: role.isEmpty ? c.name : "\(c.name), \(role.replacingOccurrences(of: " · ", with: " and "))"))
+                                    help: role.isEmpty ? c.name : "\(c.name), \(role)", icon: AppIcon.image(for: c)))
             if c.isRecording {
                 for id in c.inputDeviceIDs.isEmpty ? [s.defaultInputID] : c.inputDeviceIDs {
                     guard let d = s.device(objectID: id, .input) else { continue }
@@ -184,7 +169,7 @@ struct GraphLayout {
         let ch = d.isInCallMode || d.channels == 1 ? "mono" : d.channels == 2 ? "stereo" : "\(d.channels) ch"
         let khz = d.sampleRate >= 1000 ? String(format: "%g kHz", (d.sampleRate / 100).rounded() / 10) : "?"
         let title = compact ? ch : d.name
-        let sub = compact ? khz : (d.isVirtual ? "virtual · \(d.formatLabel)" : "\(d.transport.label) · \(d.formatLabel)")
+        let sub = compact ? khz : (callMode ? d.formatLabel : d.isVirtual ? "virtual · \(d.formatLabel)" : "\(d.transport.label) · \(d.formatLabel)")
         // The compact box shows only the channels and rate, so its hint is where the device is named.
         let rank = settings.rank(of: d).map { $0 + 1 }
         let help = compact ? "\(d.name), \(ch), \(khz)"
@@ -193,11 +178,44 @@ struct GraphLayout {
                          inUse: inUse, callMode: callMode, active: active, rank: rank, help: help)
     }
 
+    /// Everything joined to one box: an app's devices, or a device's apps and what else they use.
+    func route(through id: String) -> (nodes: Set<String>, edges: Set<String>)? {
+        guard (mics + middle + speakers).contains(where: { $0.id == id }) else { return nil }
+        let apps = Set(middle.map(\.id))
+        var nodes: Set<String> = [id]
+        for l in links where l.from == id || l.to == id { nodes.formUnion([l.from, l.to]) }
+        if !apps.contains(id) {
+            for l in links where nodes.contains(l.from) && apps.contains(l.from) || nodes.contains(l.to) && apps.contains(l.to) {
+                nodes.formUnion([l.from, l.to])
+            }
+        }
+        let joined = links.filter { nodes.contains($0.from) && nodes.contains($0.to) }.map { "\($0.from)>\($0.to)" }
+        return (nodes, Set(joined))
+    }
+
+    /// One line about a box and what it is joined to, for the pointer resting on it.
+    func words(for id: String) -> String? {
+        let all = mics + middle + speakers
+        guard let n = all.first(where: { $0.id == id }) else { return nil }
+        func names(_ ids: [String]) -> String { ids.compactMap { i in all.first { $0.id == i }?.title }.joined(separator: ", ") }
+        let ins = names(links.filter { $0.to == id }.map(\.from)), outs = names(links.filter { $0.from == id }.map(\.to))
+        switch n.kind {
+        case .app, .hub:
+            return [ins, n.title, outs].filter { !$0.isEmpty }.joined(separator: "  →  ")
+        case .mic:
+            return outs.isEmpty || outs == "Mac" ? "\(n.title), not recording" : "\(n.title)  →  \(outs)"
+        case .speaker:
+            return ins.isEmpty || ins == "Mac" ? "\(n.title), silent" : "\(ins)  →  \(n.title)"
+        case .more: return n.help
+        }
+    }
+
     /// Positions for every node and edge at this size.
     func placed(in size: CGSize) -> (nodes: [GraphNode], edges: [GraphEdge], signature: String) {
         let usable = size.width
-        let sideW = compact ? min(96.pt, usable * 0.3) : min(250.pt, usable * 0.36)
-        let midW = compact ? min(104.pt, usable * 0.32) : min(190.pt, usable * 0.24)
+        // The lines need room too: sound moving along them is the point of the picture.
+        let sideW = compact ? min(88.pt, usable * 0.275) : min(250.pt, usable * 0.325)
+        let midW = compact ? min(110.pt, usable * 0.34) : min(190.pt, usable * 0.235)
         let xs = [sideW / 2, size.width / 2, size.width - sideW / 2]
         let widths = [sideW, midW, sideW]
 
@@ -230,49 +248,61 @@ struct GraphLayout {
 struct GraphNodeView: View {
     let node: GraphNode
     let compact: Bool
-    @State private var pulse = false
+    var pointed = false
+    /// The pointer is on a box this one is not joined to.
+    var quiet = false
 
     var body: some View {
         let dim = (node.kind == .mic || node.kind == .speaker) && !node.inUse && !node.active
-        HStack(spacing: compact ? 6.pt : 9.pt) {
-            ZStack {
-                Circle().fill(iconFill)
-                Image(systemName: node.symbol)
-                    .font(.system(size: compact ? 10.pt : 12.pt, weight: .semibold))
-                    .foregroundStyle(node.inUse || node.active ? Color.white : Color.secondary)
-            }
-            .frame(width: compact ? 20.pt : 26.pt, height: compact ? 20.pt : 26.pt)
-            .scaleEffect(node.active && pulse ? 1.08 : 1)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 4.pt) {
-                    Text(node.title)
-                        .font(.system(size: compact ? 10.5.pt : 12.pt, weight: node.inUse ? .semibold : .medium, design: .rounded))
-                        .lineLimit(1).minimumScaleFactor(0.75)
-                    if let rank = node.rank, !compact {
-                        Text("#\(rank)").font(.system(size: 9.pt, weight: .bold, design: .rounded)).foregroundStyle(.tertiary)
-                            .hint("Number \(rank) on your list")
+        let disc: CGFloat = compact ? 20.pt : 26.pt
+        HStack(spacing: compact ? 6.pt : 8.pt) {
+            Group {
+                if let icon = node.icon {
+                    Image(nsImage: icon).resizable()
+                } else {
+                    ZStack {
+                        Circle().fill(iconFill)
+                        Image(systemName: node.symbol)
+                            .font(.system(size: compact ? 10.pt : 12.pt, weight: .semibold))
+                            .foregroundStyle(node.inUse || node.active ? Color.white : Color.secondary)
                     }
                 }
+            }
+            .frame(width: disc, height: disc)
+            .overlay(alignment: .bottomTrailing) { if let rank = node.rank, !compact { badge(rank) } }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(node.title)
+                    .font(.system(size: compact ? 10.5.pt : 12.pt, weight: node.inUse ? .semibold : .medium, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.7)
                 if !node.subtitle.isEmpty {
-                    Text(node.callMode && !compact ? "CALL MODE · \(node.subtitle)" : node.subtitle)
+                    Text(node.callMode && !compact ? "call mode · \(node.subtitle)" : node.subtitle)
                         .font(.system(size: compact ? 9.pt : 10.pt).monospacedDigit())
                         .foregroundStyle(node.callMode ? Color.red : Color.secondary)
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .lineLimit(1).minimumScaleFactor(0.75)
                 }
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, compact ? 6.pt : 9.pt)
+        .padding(.horizontal, compact ? 6.pt : 8.pt)
         .frame(maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: compact ? 9.pt : 11.pt, style: .continuous).fill(Theme.card))
         .overlay(ring)
-        .shadow(color: glow.opacity(node.inUse || node.active ? (pulse ? 0.35 : 0.18) : 0), radius: pulse ? 8 : 4)
-        .opacity(dim ? 0.55 : 1)
-        .onAppear {
-            guard node.active || node.inUse else { return }
-            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { pulse = true }
-        }
+        .shadow(color: glow.opacity(pointed ? 0.45 : node.inUse || node.active ? 0.22 : 0), radius: pointed ? 9 : 5)
+        .scaleEffect(pointed && !Motion.still ? 1.04 : 1)
+        .opacity(quiet ? 0.3 : dim && !pointed ? 0.6 : 1)
+        .contentShape(Rectangle())
         .hint(node.help)
+    }
+
+    /// The place on your list, on the corner of the picture so the name keeps the room.
+    private func badge(_ rank: Int) -> some View {
+        Text("\(rank)")
+            .font(.system(size: 8.pt, weight: .bold, design: .rounded))
+            .foregroundStyle(node.inUse ? Color.white : Color.secondary)
+            .frame(minWidth: 13.pt, minHeight: 13.pt)
+            .background(Circle().fill(node.inUse ? AnyShapeStyle(Theme.indigo) : AnyShapeStyle(Theme.surface)))
+            .overlay(Circle().strokeBorder(Theme.card, lineWidth: 1.5))
+            .offset(x: 4.pt, y: 3.pt)
     }
 
     private var glow: Color { node.callMode ? .red : Theme.teal }
@@ -289,6 +319,8 @@ struct GraphNodeView: View {
             shape.strokeBorder(Color.red.opacity(0.8), lineWidth: 1.5)
         } else if node.inUse {
             shape.strokeBorder(Theme.brand, lineWidth: 1.5)
+        } else if pointed {
+            shape.strokeBorder(Theme.teal.opacity(0.7), lineWidth: 1)
         } else if node.kind == .hub || node.kind == .more {
             shape.strokeBorder(Theme.stroke, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
         } else {

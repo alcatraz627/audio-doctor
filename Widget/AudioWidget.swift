@@ -105,8 +105,8 @@ struct SoundView: View {
         HStack(alignment: .top, spacing: 7) {
             dial(d?.symbol ?? "questionmark", volume, 32)
             VStack(alignment: .leading, spacing: 2) {
-                Text(d?.name ?? "No \(title.lowercased())").font(.system(size: 11.5, weight: .semibold)).lineLimit(1)
-                Text(d?.why ?? "Nothing is selected").font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(2)
+                Text(d?.name ?? "No \(title.lowercased())").font(.system(size: 11.5, weight: .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Text(d?.why ?? "Nothing is selected").font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(d?.next == nil ? 4 : 2)
                     .fixedSize(horizontal: false, vertical: true)
                 if let n = d?.next { button(n).padding(.top, 2) }
             }

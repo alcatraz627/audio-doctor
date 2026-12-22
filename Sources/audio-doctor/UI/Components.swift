@@ -67,11 +67,49 @@ extension Severity {
     }
 }
 
+extension DeviceRef {
+    /// A picture for a device that may not be here to ask: a remembered Bluetooth address means headphones or a speaker.
+    func symbol(_ direction: Direction, live: DeviceInfo?) -> String {
+        if let live { return live.symbol }
+        if uid?.hasPrefix("BuiltIn") == true { return direction == .output ? "laptopcomputer" : "mic.fill" }
+        return wearable(name) ?? (direction == .output ? "hifispeaker.fill" : "mic.fill")
+    }
+}
+
+/// What a wireless device looks like, going by its name, since Bluetooth says only that it makes sound.
+private func wearable(_ name: String) -> String? {
+    let n = name.lowercased()
+    if ["buds", "pods", "earbuds"].contains(where: n.contains) { return "earbuds" }
+    if ["jbl go", "jbl flip", "jbl charge", "jbl clip", "jbl xtreme", "speaker", "soundlink", "boom", "homepod"].contains(where: n.contains) {
+        return "hifispeaker.fill"
+    }
+    return ["bose", "head", "wh-", "beats"].contains(where: n.contains) ? "headphones" : nil
+}
+
+/// The rounded picture of a device: lit in the app's colours while in use, red in call mode.
+struct DeviceTile: View {
+    let symbol: String
+    var inUse = false
+    var callMode = false
+    var here = true
+    var side: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
+            .fill(callMode ? AnyShapeStyle(Color.red) : inUse ? AnyShapeStyle(Theme.brand) : AnyShapeStyle(Theme.well))
+            .frame(width: side, height: side)
+            .overlay {
+                Image(systemName: symbol).font(.system(size: side * 0.46, weight: .semibold))
+                    .foregroundStyle(inUse || callMode ? AnyShapeStyle(Color.white) : here ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+            }
+    }
+}
+
 extension DeviceInfo {
     var symbol: String {
         // Inputs always read as a mic, so the two sides of the route are never mistaken for each other.
-        if direction == .input { return transport.isBluetooth ? "headphones" : isVirtual ? "waveform" : "mic.fill" }
-        if transport.isBluetooth { return "headphones" }
+        if direction == .input { return transport.isBluetooth ? wearable(name) ?? "headphones" : isVirtual ? "waveform" : "mic.fill" }
+        if transport.isBluetooth { return wearable(name) ?? "headphones" }
         switch transport {
         case .builtIn: return "laptopcomputer"
         case .hdmi, .displayPort, .thunderbolt: return "display"
@@ -120,10 +158,12 @@ struct FindingRow: View {
     let finding: Finding
     let compact: Bool
     let perform: (FixAction) -> Void
+    @State private var hover = false
 
     var body: some View {
         HStack(alignment: .top, spacing: Theme.s) {
             Capsule().fill(finding.severity.color).frame(width: 3.pt).padding(.vertical, 1.pt)
+                .shadow(color: finding.severity.color.opacity(hover ? 0.9 : 0), radius: 4)
             if finding.busy {
                 ProgressView().controlSize(.small).frame(width: 16.pt)
             } else {
@@ -152,6 +192,9 @@ struct FindingRow: View {
             Spacer(minLength: 0)
         }
         .fixedSize(horizontal: false, vertical: true)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .animation(Motion.fast, value: hover)
     }
 }
 
@@ -172,8 +215,9 @@ struct ActionButton: View {
                 .foregroundStyle(primary ? Color.white : Color.primary)
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .onHover { hover = $0 }
+        .animation(Motion.fast, value: hover)
         .hint(action.help)
     }
 }

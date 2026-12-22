@@ -26,6 +26,7 @@ macOS switches to whatever connected last. Open an earbud case and your headphon
 - **Never fights forever.** If something keeps switching a device back, it pauses and tells you what.
 - **Explains itself.** Every device shows why it's the one in use ("Automatic. Big Bose isn't connected."). A live routing graph shows which apps play to or record from which device, and an activity timeline shows the last ten minutes.
 - **Tests your setup** with a left/right note check and a mic level and echo test.
+- **Sits on your desktop** if you like: a widget with both devices and a button to move each on.
 - **Hides devices** you never use for audio, like a monitor or a webcam.
 
 <p align="center">

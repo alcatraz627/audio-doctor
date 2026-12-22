@@ -1,210 +1,132 @@
 import SwiftUI
 
 /// The last few minutes of audio as horizontal lanes: which output and mic
-/// were in use (coloured per device, red while in call mode) and when each
-/// app was playing or recording. Hover to read the exact moment.
+/// were in use (coloured per device, striped while in call mode) and when each
+/// app was playing or recording, over a rail with a dot for each event.
+///
+/// The pointer picks one moment: a line falls through the lanes, what was on
+/// just then stays lit, and the foot says it in words. A moment can also be
+/// pointed at from outside, which is how the list of events lights its place here.
 struct ActivityTimeline: View {
     let history: [HistorySample]
+    var events: [LogEntry] = []
     var minutes: Double = 10
-    var compact = false
     var maxAppLanes = 5
+    /// A moment picked elsewhere on the screen.
+    var mark: Date?
+    /// Told the moment under the pointer, or nil when it leaves.
+    var onScrub: (Date?) -> Void = { _ in }
 
-    @State private var hoverX: CGFloat?
-    @State private var trackW: CGFloat = 1
+    @State private var pointer: CGFloat?
 
-    private struct Lane: Identifiable {
-        let id: String
-        let label: String
-        let bars: [Bar]
+    init(history: [HistorySample], events: [LogEntry] = [], minutes: Double = 10, mark: Date? = nil,
+         pointer: CGFloat? = nil, onScrub: @escaping (Date?) -> Void = { _ in }) {
+        self.history = history
+        self.events = events
+        self.minutes = minutes
+        self.mark = mark
+        self.onScrub = onScrub
+        _pointer = State(initialValue: pointer)
     }
 
-    private struct Bar {
-        let start: Date, end: Date
-        let color: Color
-        let striped: Bool
-    }
+    private var laneH: CGFloat { 18.pt }
+    private var gap: CGFloat { 6.pt }
+    private var labelW: CGFloat { 96.pt }
+    private var railH: CGFloat { 12.pt }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { tl in
-            let now = tl.date
-            let start = now.addingTimeInterval(-minutes * 60)
-            let lanes = buildLanes(start: start, now: now)
-            let laneH: CGFloat = compact ? 9 : 16
-            let gap: CGFloat = compact ? 5 : 7
-            let labelW: CGFloat = compact ? 44 : 92
-
-            VStack(alignment: .leading, spacing: 4.pt) {
-                HStack(alignment: .top, spacing: 6.pt) {
+        // Ten minutes across this width move about a point a second, so once every two is smooth.
+        TimelineView(.periodic(from: .now, by: 2)) { tl in
+            let scale = TimeScale(end: tl.date, minutes: minutes)
+            let lanes = TimelineLane.build(history, scale: scale, most: maxAppLanes)
+            let lanesH = CGFloat(lanes.count) * (laneH + gap)
+            VStack(alignment: .leading, spacing: 5.pt) {
+                HStack(alignment: .top, spacing: 8.pt) {
                     VStack(alignment: .trailing, spacing: gap) {
-                        ForEach(lanes) { l in
-                            Text(l.label).font(.system(size: compact ? 8.5.pt : 10.5.pt)).foregroundStyle(.secondary)
-                                .lineLimit(1).frame(width: labelW, height: laneH, alignment: .trailing)
-                                .hint(l.label)
-                        }
+                        ForEach(lanes) { label($0) }
                     }
                     GeometryReader { geo in
                         let w = geo.size.width
-                        Canvas { ctx, size in
-                            let span = now.timeIntervalSince(start)
-                            func x(_ d: Date) -> CGFloat { CGFloat(d.timeIntervalSince(start) / span) * w }
-                            // Before the first sample there is no data at all; say so rather than drawing "nothing happened".
-                            let dataStart = history.first?.at ?? now
-                            let unknownW = dataStart > start ? x(dataStart) : 0
-                            for (i, lane) in lanes.enumerated() {
-                                let y = CGFloat(i) * (laneH + gap)
-                                ctx.fill(Path(roundedRect: CGRect(x: 0, y: y, width: w, height: laneH), cornerRadius: laneH / 2),
-                                         with: .color(.secondary.opacity(0.08)))
-                                if unknownW > 2 {
-                                    let r = CGRect(x: 0, y: y, width: unknownW, height: laneH)
-                                    var hatch = Path()
-                                    var hx = -laneH
-                                    while hx < unknownW {
-                                        hatch.move(to: CGPoint(x: hx, y: y + laneH))
-                                        hatch.addLine(to: CGPoint(x: hx + laneH, y: y))
-                                        hx += 5
-                                    }
-                                    ctx.drawLayer { layer in
-                                        layer.clip(to: Path(roundedRect: r, cornerRadius: laneH / 2))
-                                        layer.stroke(hatch, with: .color(.secondary.opacity(0.18)), lineWidth: 1)
-                                    }
-                                }
-                                for b in lane.bars {
-                                    let r = CGRect(x: x(b.start), y: y, width: max(2, x(b.end) - x(b.start)), height: laneH)
-                                    let shape = Path(roundedRect: r, cornerRadius: laneH / 2)
-                                    ctx.fill(shape, with: .color(b.color.opacity(0.75)))
-                                    if b.striped {
-                                        var stripes = Path()
-                                        var sx = r.minX - laneH
-                                        while sx < r.maxX {
-                                            stripes.move(to: CGPoint(x: sx, y: r.maxY))
-                                            stripes.addLine(to: CGPoint(x: sx + laneH, y: r.minY))
-                                            sx += 6
-                                        }
-                                        ctx.drawLayer { layer in
-                                            layer.clip(to: shape)
-                                            layer.stroke(stripes, with: .color(.white.opacity(0.35)), lineWidth: 1.5)
-                                        }
-                                    }
-                                }
-                            }
-                            // Sleep shows as hatching across every lane, not as a solid "steady" bar.
-                            for (i, s) in history.enumerated() where s.gap {
-                                let end = i + 1 < history.count ? history[i + 1].at : now
-                                guard end > start else { continue }
-                                let gx0 = x(max(s.at, start)), gx1 = x(end)
-                                let r = CGRect(x: gx0, y: 0, width: max(2, gx1 - gx0), height: size.height)
-                                ctx.fill(Path(r), with: .color(.secondary.opacity(0.12)))
-                                var zz = Path()
-                                var hx = gx0 - size.height
-                                while hx < gx1 {
-                                    zz.move(to: CGPoint(x: hx, y: size.height))
-                                    zz.addLine(to: CGPoint(x: hx + size.height, y: 0))
-                                    hx += 6
-                                }
-                                ctx.drawLayer { layer in
-                                    layer.clip(to: Path(r))
-                                    layer.stroke(zz, with: .color(.secondary.opacity(0.3)), lineWidth: 1)
-                                }
-                            }
-                            if let hx = hoverX {
-                                var line = Path()
-                                line.move(to: CGPoint(x: hx, y: 0))
-                                line.addLine(to: CGPoint(x: hx, y: size.height))
-                                ctx.stroke(line, with: .color(.primary.opacity(0.6)), lineWidth: 1)
+                        let at = pointer.map { min(max($0, 0), w) } ?? mark.flatMap { scale.x($0, w) }
+                        ZStack(alignment: .topLeading) {
+                            LanePicture(lanes: lanes, history: history, events: events, scale: scale, w: w,
+                                        laneH: laneH, gap: gap, railY: lanesH + railH / 2 - gap / 2)
+                                .opacity(at == nil ? 1 : 0.45)
+                            if let at {
+                                MomentPicture(lanes: lanes, w: w, x: at, moment: scale.date(at, w), scale: scale, laneH: laneH, gap: gap)
                             }
                         }
+                        .contentShape(Rectangle())
                         .onContinuousHover { phase in
                             switch phase {
-                            case .active(let p): hoverX = p.x
-                            case .ended: hoverX = nil
+                            case .active(let p):
+                                pointer = p.x
+                                onScrub(scale.date(p.x, w))
+                            case .ended:
+                                pointer = nil
+                                onScrub(nil)
                             }
                         }
-                        .hint("Striped bars are call mode")
-                        .onAppear { trackW = w }
-                        .onChange(of: w) { _, new in trackW = new }
+                        .animation(Motion.fast, value: at == nil)
                     }
-                    .frame(height: CGFloat(lanes.count) * (laneH + gap) - gap)
+                    .frame(height: lanesH + railH - gap / 2)
                 }
-                // One fixed-height row: the time axis, or the moment under the pointer.
-                // Same height either way, so hovering never moves anything.
-                Group {
-                    if let hx = hoverX, !compact {
-                        let t = start.addingTimeInterval(Double(hx / max(trackW, 1)) * now.timeIntervalSince(start))
-                        Text(describe(at: t, now: now)).foregroundStyle(.secondary)
-                            .lineLimit(1).truncationMode(.tail)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        HStack {
-                            if let first = history.first?.at, first > start {
-                                Text("no data before \(Self.clock.string(from: first)) (app started)")
-                            } else {
-                                Text("\(Int(minutes)) min ago")
-                            }
-                            Spacer()
-                            Text("now")
-                        }
-                        .foregroundStyle(.tertiary)
-                    }
-                }
-                .font(.system(size: compact ? 8.5.pt : 10.5.pt))
-                .frame(height: compact ? 11.pt : 14.pt)
-                .padding(.leading, labelW + 6)
+                foot(scale)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("The last \(Int(minutes)) minutes of audio")
+        .accessibilityValue(RouteStory.lastMinutes(history, minutes: minutes))
     }
 
-    private func buildLanes(start: Date, now: Date) -> [Lane] {
-        let samples = history
-        func spans(_ value: (HistorySample) -> (key: String, color: Color, striped: Bool)?) -> [Bar] {
-            var bars: [Bar] = []
-            for (i, s) in samples.enumerated() {
-                let end = i + 1 < samples.count ? samples[i + 1].at : now
-                guard end > start, let v = value(s) else { continue }
-                let b = Bar(start: max(s.at, start), end: end, color: v.color, striped: v.striped)
-                if let last = bars.last, last.end == b.start, last.color == b.color, last.striped == b.striped {
-                    bars[bars.count - 1] = Bar(start: last.start, end: b.end, color: b.color, striped: b.striped)
-                } else {
-                    bars.append(b)
+    private func label(_ l: TimelineLane) -> some View {
+        HStack(spacing: 5.pt) {
+            Text(l.label).font(.system(size: 10.5.pt)).foregroundStyle(.secondary).lineLimit(1)
+            if let icon = l.app.flatMap(AppIcon.image(named:)) {
+                Image(nsImage: icon).resizable().frame(width: 14.pt, height: 14.pt)
+            } else if let symbol = l.symbol {
+                Image(systemName: symbol).font(.system(size: 9.5.pt)).foregroundStyle(.tertiary).frame(width: 14.pt)
+            }
+        }
+        .frame(width: labelW, height: laneH, alignment: .trailing)
+        .hint(l.label)
+    }
+
+    /// One row of fixed height: the clock along the lanes, or the moment under the pointer.
+    private func foot(_ scale: TimeScale) -> some View {
+        GeometryReader { geo in
+            let left = labelW + 8.pt, w = geo.size.width - left
+            if let when = pointer.map({ scale.date(min(max($0, 0), w), w) }) ?? mark {
+                Text(describe(at: when, now: scale.end)).foregroundStyle(.primary)
+                    .lineLimit(1).truncationMode(.tail).minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                let first = history.first?.at
+                ForEach(Array(stride(from: 0.0, through: minutes, by: 2)), id: \.self) { ago in
+                    let x = w * CGFloat(1 - ago / minutes)
+                    let known = first.map { $0 <= scale.end.addingTimeInterval(-ago * 60) } ?? false
+                    Text(ago == 0 ? "now" : "\(Int(ago)) min")
+                        .foregroundStyle(known || ago == 0 ? .secondary : .quaternary)
+                        .fixedSize()
+                        .frame(width: 0, alignment: ago == 0 ? .trailing : ago == minutes ? .leading : .center)
+                        .offset(x: left + x)
                 }
             }
-            return bars
         }
-        var lanes = [
-            Lane(id: "out", label: "Output", bars: spans { s in
-                s.gap ? nil : s.output.map { ($0.name, Self.color(for: $0.name), $0.isInCallMode) }
-            }),
-            // A headset mic that's recording is what causes call mode, so it stripes too.
-            Lane(id: "in", label: "Mic", bars: spans { s in
-                s.gap ? nil : s.input.map { ($0.name, Self.color(for: $0.name), $0.transport.isBluetooth && !s.recording.isEmpty) }
-            }),
-        ]
-        let apps = Array(Set(samples.filter { $0.at > start || $0 == samples.last }.flatMap { $0.playing + $0.recording })).sorted()
-        let limit = compact ? 2 : maxAppLanes
-        for app in apps.prefix(limit) {
-            lanes.append(Lane(id: "app-\(app)", label: app, bars: spans { s in
-                if s.recording.contains(app) { return ("rec", .orange, false) }
-                if s.playing.contains(app) { return ("play", .accentColor, false) }
-                return nil
-            }))
-        }
-        if apps.count > limit {
-            lanes.append(Lane(id: "more", label: "+\(apps.count - limit) more", bars: []))
-        }
-        return lanes
+        .font(.system(size: 10.5.pt).monospacedDigit())
+        .frame(height: 14.pt)
     }
 
     private func describe(at t: Date, now: Date) -> String {
         let ago = Int(now.timeIntervalSince(t))
-        let rel = ago < 5 ? "now" : ago < 60 ? "\(ago)s ago" : "\(ago / 60)m \(ago % 60)s ago"
-        let when = ago < 5 ? rel : "\(Self.clockSeconds.string(from: t)) (\(rel))"
-        guard let s = history.last(where: { $0.at <= t }) else { return "\(when): no data, Audio Doctor wasn't running" }
-        if s.gap { return "\(when): the Mac was asleep" }
-        let callMode = (s.output?.isInCallMode ?? false) ? " in call mode" : ""
-        var parts = ["\(when): \(s.output?.name ?? "no output")\(s.output.map { " (\($0.formatLabel))" } ?? "")\(callMode)",
-                     "mic \(s.input?.name ?? "none")"]
-        if !s.playing.isEmpty { parts.append("playing: \(s.playing.joined(separator: ", "))") }
-        if !s.recording.isEmpty { parts.append("recording: \(s.recording.joined(separator: ", "))") }
-        return parts.joined(separator: " · ")
+        let when = ago < 5 ? "now" : Self.clockSeconds.string(from: t)
+        guard let s = history.last(where: { $0.at <= t }) else { return "\(when)   Audio Doctor wasn't running" }
+        if s.gap { return "\(when)   the Mac was asleep" }
+        let callMode = (s.output?.isInCallMode ?? false) ? ", call mode" : ""
+        var parts = ["\(s.output?.name ?? "no output")\(callMode)", "mic \(s.input?.name ?? "none")"]
+        if !s.playing.isEmpty { parts.append("\(s.playing.joined(separator: ", ")) playing") }
+        if !s.recording.isEmpty { parts.append("\(s.recording.joined(separator: ", ")) recording") }
+        return "\(when)   " + parts.joined(separator: " · ")
     }
 
     static let clockSeconds: DateFormatter = {
@@ -213,30 +135,252 @@ struct ActivityTimeline: View {
         return f
     }()
 
-    static let clock: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
+    private static let palette: [Color] = [.teal, .indigo, .purple, .pink, .mint, .blue, .cyan, .brown]
+    private static var given: [String: Int] = [:]
 
-    /// A stable colour per device name, so a device keeps its colour across lanes and redraws.
+    /// A colour per device name, kept while the app runs. The name picks it, and two
+    /// devices whose names pick the same one get different ones while any are left.
     static func color(for name: String) -> Color {
-        let palette: [Color] = [.teal, .indigo, .purple, .pink, .mint, .blue, .cyan, .brown]
+        if let i = given[name] { return palette[i] }
         let h = name.unicodeScalars.reduce(UInt32(5381)) { ($0 &* 33) &+ $1.value }
-        return palette[Int(h % UInt32(palette.count))]
+        let first = Int(h % UInt32(palette.count)), taken = Set(given.values)
+        let i = (0..<palette.count).map { (first + $0) % palette.count }.first { !taken.contains($0) } ?? first
+        given[name] = i
+        return palette[i]
     }
 }
 
-private struct HoverTip: View {
-    let text: String
+/// Where a moment falls across a width that ends now.
+struct TimeScale: Equatable {
+    let end: Date
+    let minutes: Double
+    var start: Date { end.addingTimeInterval(-minutes * 60) }
+
+    func x(_ d: Date, clamped w: CGFloat) -> CGFloat { min(w, max(0, CGFloat(d.timeIntervalSince(start) / (minutes * 60)) * w)) }
+    /// A stretch of time as a place and a width, never too thin to see.
+    func span(_ a: Date, _ b: Date, _ w: CGFloat) -> (x: CGFloat, width: CGFloat) {
+        let x0 = x(a, clamped: w)
+        return (x0, max(3, x(b, clamped: w) - x0))
+    }
+    /// Nil for a moment that has left the picture.
+    func x(_ d: Date, _ w: CGFloat) -> CGFloat? { d < start || d > end.addingTimeInterval(3) ? nil : x(d, clamped: w) }
+    func date(_ x: CGFloat, _ w: CGFloat) -> Date { start.addingTimeInterval(Double(min(max(x, 0), w) / max(w, 1)) * minutes * 60) }
+}
+
+/// One row of the timeline and the stretches of time it was on.
+struct TimelineLane: Identifiable, Equatable {
+    struct Bar: Equatable {
+        let start: Date, end: Date
+        let name: String
+        let color: Color
+        let striped: Bool
+    }
+
+    let id: String, label: String
+    var symbol: String?
+    var app: String?
+    var bars: [Bar] = []
+
+    @MainActor static func build(_ history: [HistorySample], scale: TimeScale, most: Int) -> [TimelineLane] {
+        func spans(_ value: (HistorySample) -> (name: String, color: Color, striped: Bool)?) -> [Bar] {
+            var bars: [Bar] = []
+            for (i, s) in history.enumerated() {
+                let end = i + 1 < history.count ? history[i + 1].at : scale.end
+                guard end > scale.start, let v = value(s) else { continue }
+                let b = Bar(start: max(s.at, scale.start), end: end, name: v.name, color: v.color, striped: v.striped)
+                if let last = bars.last, last.end == b.start, last.name == b.name, last.color == b.color, last.striped == b.striped {
+                    bars[bars.count - 1] = Bar(start: last.start, end: b.end, name: b.name, color: b.color, striped: b.striped)
+                } else {
+                    bars.append(b)
+                }
+            }
+            return bars
+        }
+        var lanes = [
+            TimelineLane(id: "out", label: "Output", symbol: "speaker.wave.2.fill", bars: spans { s in
+                s.gap ? nil : s.output.map { ($0.name, $0.isInCallMode ? .red : ActivityTimeline.color(for: $0.name), $0.isInCallMode) }
+            }),
+            // A headset mic that's recording is what causes call mode, so it stripes too.
+            TimelineLane(id: "in", label: "Mic", symbol: "mic.fill", bars: spans { s in
+                s.gap ? nil : s.input.map {
+                    let call = $0.transport.isBluetooth && !s.recording.isEmpty
+                    return ($0.name, call ? .red : ActivityTimeline.color(for: $0.name), call)
+                }
+            }),
+        ]
+        let apps = Array(Set(history.filter { $0.at > scale.start || $0 == history.last }.flatMap { $0.playing + $0.recording })).sorted()
+        for app in apps.prefix(most) {
+            lanes.append(TimelineLane(id: "app-\(app)", label: app, symbol: "app.badge", app: app, bars: spans { s in
+                if s.recording.contains(app) { return (s.playing.contains(app) ? "in a call" : "recording", .orange, false) }
+                if s.playing.contains(app) { return ("playing", .accentColor, false) }
+                return nil
+            }))
+        }
+        if apps.count > most { lanes.append(TimelineLane(id: "more", label: "+\(apps.count - most) more")) }
+        return lanes
+    }
+}
+
+/// Slanted lines across a shape's box: asleep, not running, or call mode.
+private struct Hatch: Shape {
+    let every: CGFloat
+
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        var x = r.minX - r.height
+        while x < r.maxX {
+            p.move(to: CGPoint(x: x, y: r.maxY))
+            p.addLine(to: CGPoint(x: x + r.height, y: r.minY))
+            x += every
+        }
+        return p
+    }
+}
+
+/// Dots along a line, as one shape however many there are.
+private struct Dots: Shape {
+    let xs: [CGFloat], radius: CGFloat
+
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        for x in xs {
+            p.addEllipse(in: CGRect(x: min(r.maxX - radius, max(radius, x)) - radius, y: r.midY - radius, width: radius * 2, height: radius * 2))
+        }
+        return p
+    }
+}
+
+/// One stretch of time. The name goes inside, as much of it as fits in whole words, so the colours need no key.
+private struct BarView: View {
+    let bar: TimelineLane.Bar
+    let size: CGSize
+    var lit = false
+
     var body: some View {
-        Text(text)
-            .font(.system(size: 10.pt))
-            .lineLimit(2)
-            .padding(.horizontal, 7.pt).padding(.vertical, 4.pt)
-            .frame(width: 220.pt, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 6.pt).fill(.regularMaterial))
-            .overlay(RoundedRectangle(cornerRadius: 6.pt).strokeBorder(Color.secondary.opacity(0.2)))
+        let shape = RoundedRectangle(cornerRadius: min(5.pt, size.width / 2), style: .continuous)
+        shape.fill(LinearGradient(colors: [bar.color.opacity(lit ? 0.9 : 0.62), bar.color.opacity(lit ? 0.9 : 0.88)], startPoint: .leading, endPoint: .trailing))
+            .overlay { if bar.striped && !lit { Hatch(every: 7.pt).stroke(.white.opacity(0.3), lineWidth: 1.5).clipShape(shape) } }
+            .overlay { if lit { shape.strokeBorder(bar.color, lineWidth: 1.5) } }
+            .overlay(alignment: .leading) {
+                if size.width > 24.pt {
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(names, id: \.self) { Text($0).fixedSize() }
+                        Color.clear.frame(width: 0)
+                    }
+                    .font(.system(size: 9.5.pt, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 6.pt)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+    }
+
+    private var names: [String] {
+        let words = bar.name.split(separator: " ")
+        let short = (1...max(1, words.count)).reversed().map { words.prefix($0).joined(separator: " ") }
+        return (bar.striped ? ["\(bar.name), call mode"] : []) + short
+    }
+}
+
+/// The lanes themselves. Drawn when time or the history moves on, never for the pointer.
+///
+/// Plain shapes and not a Canvas: the first Canvas on any screen brings in the
+/// graphics renderer, 80 MB that stays for as long as the app runs.
+private struct LanePicture: View {
+    let lanes: [TimelineLane], history: [HistorySample], events: [LogEntry]
+    let scale: TimeScale
+    let w: CGFloat, laneH: CGFloat, gap: CGFloat, railY: CGFloat
+
+    var body: some View {
+        // Before the first sample there is no data at all; say so rather than drawing "nothing happened".
+        let known = scale.x(history.first?.at ?? scale.end, clamped: w)
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(lanes.enumerated()), id: \.element.id) { i, lane in
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 5.pt).fill(Color.secondary.opacity(0.09))
+                    if known > 2 {
+                        Hatch(every: 6.pt).stroke(Color.secondary.opacity(0.16), lineWidth: 1).frame(width: known)
+                            .clipShape(RoundedRectangle(cornerRadius: 5.pt))
+                    }
+                }
+                .frame(width: w, height: laneH, alignment: .topLeading)
+                .offset(y: CGFloat(i) * (laneH + gap))
+            }
+            // Every two minutes, a faint line to read the clock by.
+            ForEach(Array(stride(from: 2.0, to: scale.minutes, by: 2)), id: \.self) { ago in
+                Color.primary.opacity(0.07).frame(width: 1.pt, height: railY).offset(x: w * CGFloat(1 - ago / scale.minutes))
+            }
+            ForEach(Array(lanes.enumerated()), id: \.element.id) { i, lane in
+                ForEach(lane.bars, id: \.start) { b in
+                    let r = scale.span(b.start, b.end, w)
+                    BarView(bar: b, size: CGSize(width: r.width, height: laneH)).offset(x: r.x, y: CGFloat(i) * (laneH + gap))
+                }
+            }
+            // Sleep shows as hatching across every lane, not as a solid "steady" bar.
+            ForEach(sleeps, id: \.start) { s in
+                let r = scale.span(s.start, s.end, w)
+                Hatch(every: 6.pt).stroke(Color.secondary.opacity(0.3), lineWidth: 1).background(Color.secondary.opacity(0.12)).clipped()
+                    .frame(width: r.width, height: CGFloat(lanes.count) * (laneH + gap) - gap)
+                    .offset(x: r.x)
+            }
+            // The rail: a dot for each thing that happened.
+            Color.primary.opacity(0.08).frame(width: w, height: 1.pt).offset(y: railY - 0.5)
+            ForEach(LogEntry.Kind.allCases, id: \.self) { k in
+                let xs = events.filter { $0.kind == k }.compactMap { scale.x($0.at, w) }
+                if !xs.isEmpty {
+                    Dots(xs: xs, radius: k.important ? 3.pt : 2.pt).fill(k.color).frame(width: w, height: 6.pt).offset(y: railY - 3.pt)
+                }
+            }
+        }
+        .frame(width: w, alignment: .topLeading)
+    }
+
+    private var sleeps: [(start: Date, end: Date)] {
+        history.indices.filter { history[$0].gap }.compactMap { i in
+            let end = i + 1 < history.count ? history[i + 1].at : scale.end
+            return end > scale.start ? (max(history[i].at, scale.start), end) : nil
+        }
+    }
+}
+
+/// The picked moment: a line through the lanes, and what was on at it, drawn at full strength.
+private struct MomentPicture: View {
+    let lanes: [TimelineLane]
+    let w: CGFloat, x: CGFloat
+    let moment: Date
+    let scale: TimeScale
+    let laneH: CGFloat, gap: CGFloat
+
+    var body: some View {
+        let line = min(w - 1, max(1, x))
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(lanes.enumerated()), id: \.element.id) { i, lane in
+                if let b = lane.bars.last(where: { $0.start <= moment && moment <= $0.end.addingTimeInterval(2) }) {
+                    let r = scale.span(b.start, b.end, w)
+                    BarView(bar: b, size: CGSize(width: r.width, height: laneH), lit: true).offset(x: r.x, y: CGFloat(i) * (laneH + gap))
+                }
+            }
+            VStack(spacing: 0) {
+                Color.primary.opacity(0.75).frame(width: 1.5.pt)
+                Circle().fill(Color.primary).frame(width: 6.pt, height: 6.pt)
+            }
+            .frame(width: 6.pt)
+            .offset(x: line - 3.pt)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+extension LogEntry.Kind {
+    var color: Color {
+        switch self {
+        case .healed: return .green
+        case .warning: return .orange
+        case .quality: return .red
+        case .route: return .accentColor
+        case .app: return .purple
+        case .device: return .teal
+        case .info: return .secondary
+        }
     }
 }
 

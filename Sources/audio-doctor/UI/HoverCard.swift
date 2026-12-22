@@ -40,20 +40,25 @@ struct HoverCard: View {
                          detail: input.map { "\($0.formatLabel) · \($0.transport.label)" } ?? (model.hasRead ? "Nothing selected" : ""),
                          gauge: nil, muted: false, alert: input == nil && model.hasRead)
             }
+            .fixedSize(horizontal: false, vertical: true)   // both tiles as tall as the taller one
 
             VStack(alignment: .leading, spacing: 3.pt) {
-                usageLine("Playing", model.snapshot.clients.filter { $0.isPlaying && $0.isNotable }.map(\.name))
-                usageLine("Recording", model.snapshot.clients.filter { $0.isRecording && $0.isNotable }.map(\.name))
+                usageLine("Playing", model.snapshot.clients.filter { $0.isPlaying && $0.isNotable })
+                usageLine("Recording", model.snapshot.clients.filter { $0.isRecording && $0.isNotable })
                 if !model.snapshot.clientsAvailable {
                     Text("macOS isn't reporting which apps use audio").font(.system(size: 10.pt)).foregroundStyle(.orange)
                 }
             }
 
             Divider().opacity(0.5)
-            VStack(alignment: .leading, spacing: 3.pt) {
-                Text(RouteStory.lastMinutes(model.history, minutes: 5))
-                    .font(.system(size: 10.5.pt)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Text(lastHealText).font(.system(size: 10.5.pt)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            // These speak of "ago", so they are the one part that is drawn again as time passes.
+            TimelineView(.periodic(from: .now, by: 5)) { tl in
+                VStack(alignment: .leading, spacing: 5.pt) {
+                    RouteStrip(history: model.history, now: tl.date).frame(height: 7.pt)
+                    Text(RouteStory.lastMinutes(model.history, minutes: 5, now: tl.date))
+                        .font(.system(size: 10.5.pt)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(lastHealText).font(.system(size: 10.5.pt)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(12.pt)
@@ -85,14 +90,18 @@ struct HoverCard: View {
         Text(s).font(.system(size: 10.pt, weight: .medium)).foregroundStyle(c)
     }
 
-    private func usageLine(_ label: String, _ names: [String]) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6.pt) {
+    private func usageLine(_ label: String, _ apps: [ClientInfo]) -> some View {
+        HStack(spacing: 6.pt) {
             Text(label.uppercased()).font(.system(size: 8.5.pt, weight: .semibold)).foregroundStyle(.tertiary)
                 .frame(width: 62.pt, alignment: .leading)
-            Text(names.isEmpty ? (model.hasRead ? "nothing" : "checking") : names.joined(separator: ", "))
-                .font(.system(size: 11.pt)).foregroundStyle(names.isEmpty ? .tertiary : .primary)
+            ForEach(apps.prefix(3)) { app in
+                if let icon = AppIcon.image(for: app) { Image(nsImage: icon).resizable().frame(width: 14.pt, height: 14.pt) }
+            }
+            Text(apps.isEmpty ? (model.hasRead ? "nothing" : "checking") : apps.map(\.name).joined(separator: ", "))
+                .font(.system(size: 11.pt)).foregroundStyle(apps.isEmpty ? .tertiary : .primary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(minHeight: 15.pt)
     }
 
     private static let clock: DateFormatter = {
@@ -130,7 +139,7 @@ struct StatTile: View {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.secondary.opacity(0.15))
-                            Capsule().fill(muted ? Color.secondary.opacity(0.4) : Color.accentColor)
+                            Capsule().fill(muted ? AnyShapeStyle(Color.secondary.opacity(0.4)) : AnyShapeStyle(Theme.brand))
                                 .frame(width: geo.size.width * CGFloat(gauge))
                         }
                     }
@@ -142,10 +151,33 @@ struct StatTile: View {
             }
         }
         .padding(Theme.s)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous).fill(Theme.card))
         .overlay(RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous)
             .strokeBorder(alert ? Color.red.opacity(0.6) : Theme.stroke))
+    }
+}
+
+/// The last five minutes of the output as one thin strip, a colour a device and
+/// red for call mode, with now at the right. The sentence under it says the names.
+struct RouteStrip: View {
+    let history: [HistorySample]
+    let now: Date
+
+    var body: some View {
+        let scale = TimeScale(end: now, minutes: 5)
+        let lane = TimelineLane.build(history, scale: scale, most: 0).first
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                Color.secondary.opacity(0.14)
+                ForEach(lane?.bars ?? [], id: \.start) { b in
+                    let r = scale.span(b.start, b.end, geo.size.width)
+                    b.color.opacity(0.85).frame(width: max(1.5, r.width - 1)).offset(x: r.x)
+                }
+            }
+            .clipShape(Capsule())
+        }
+        .accessibilityHidden(true)
     }
 }
 

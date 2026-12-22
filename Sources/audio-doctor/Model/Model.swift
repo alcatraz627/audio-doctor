@@ -120,6 +120,12 @@ struct AudioSnapshot {
     var clientsAvailable = true
     var takenAt = Date.distantPast
 
+    /// The same devices, defaults and apps, whenever each was read.
+    func sameContent(as o: AudioSnapshot) -> Bool {
+        devices == o.devices && defaultOutputID == o.defaultOutputID && defaultInputID == o.defaultInputID
+            && clients == o.clients && clientsAvailable == o.clientsAvailable
+    }
+
     /// Is anything recording anywhere? A running mic counts even with no
     /// visible client, which is how a recorder behind a Zoom/Teams virtual
     /// device or an unreadable app list looks. Deliberately errs towards yes.

@@ -53,6 +53,7 @@ final class AudioTester: ObservableObject {
     private var noticeWork: DispatchWorkItem?
     private var configObserver: NSObjectProtocol?
     private var heardSignal = false
+    private var heldLevel: Float = 0, heldPeak: Float = 0, shownAt = Date.distantPast
 
     static let echoSeconds: Double = 4
     /// The level test stops itself after this long.
@@ -186,6 +187,7 @@ final class AudioTester: ObservableObject {
         notice = nil
         recorded = []
         heardSignal = false
+        (heldLevel, heldPeak) = (0, 0)
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -199,8 +201,14 @@ final class AudioTester: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 // Fast attack, slow release, so the meter reads like a real one.
-                self.level = rms > self.level ? rms : self.level * 0.85 + rms * 0.15
-                self.peak = max(self.peak * 0.995, rms)
+                self.heldLevel = rms > self.heldLevel ? rms : self.heldLevel * 0.85 + rms * 0.15
+                self.heldPeak = max(self.heldPeak * 0.995, rms)
+                // The mic answers up to a hundred times a second; the screen needs twenty.
+                let now = Date()
+                if now.timeIntervalSince(self.shownAt) >= 0.05 {
+                    self.shownAt = now
+                    (self.level, self.peak) = (self.heldLevel, self.heldPeak)
+                }
                 if rms > 0.02 { self.heardSignal = true }
                 if let copy { self.recorded.append(copy) }
             }
@@ -219,7 +227,7 @@ final class AudioTester: ObservableObject {
     private func watchForSilence() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.mode == .meter || self.mode == .recording, !self.heardSignal, self.peak < 0.001 else { return }
+                guard let self, self.mode == .meter || self.mode == .recording, !self.heardSignal, self.heldPeak < 0.001 else { return }
                 self.problem = Problem(message: "No signal at all from the mic. It may be muted, set to zero input volume, or blocked.",
                                        link: .sound)
             }
@@ -242,6 +250,7 @@ final class AudioTester: ObservableObject {
             return
         }
         for b in buffers { player.scheduleBuffer(b) }
+        recorded = []   // the player holds them now, and lets go when it is done
         player.play()
         begin(engine, mode: .playing)
         let seconds = buffers.reduce(0.0) { $0 + Double($1.frameLength) / $1.format.sampleRate }

@@ -2,6 +2,30 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
+## 0.3.0 (2026-12-23)
+
+### Added
+- A desktop widget, small and medium: where sound goes and comes from, why, and buttons
+  to move to the next device or pause healing. Right-click the desktop, Edit Widgets.
+- Things answer the pointer. A box in the route lights everything it is joined to; the
+  meters, the spectrum and the mic strip read out the spot you point at; the timeline and
+  the list of events light each other.
+- Overview draws a pulse beside the state when it changes. Devices shows how much of
+  hearing each format carries, and which apps use each device.
+- The hover card has a five-minute strip.
+
+### Changed
+- One window. Settings and About are tabs beside the other four, with the live banner, the
+  theme and the text size on top. Cmd-, opens it there; no second window opens.
+- The banner and About say what the app costs, measured by sys-monitor when it is there.
+
+### Fixed
+- Once the window had been opened and closed, the app went on using about 15% of a core
+  until it quit. It now uses 0.2%. The panel costs 0.3% with nothing playing (18% before)
+  and about 5% with sound on both sides (22%).
+- Opening Priority froze the app while macOS waited for an answer about Bluetooth.
+- A test copy no longer writes into the installed app's activity log.
+
 ## 0.2.1 (2026-12-23)
 
 ### Changed
