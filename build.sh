@@ -88,6 +88,9 @@ if [[ "$mode" == "--install" ]]; then
     sleep 0.3
     mkdir -p "$(dirname "${INSTALL_DIR}")"
     rsync -a --delete "${APP}/" "${INSTALL_DIR}/"
+    # The widget goes into the installed copy only: two bundles with the same
+    # widget would both register it. The app runs without it if it fails.
+    Widget/build-widget.sh "${INSTALL_DIR}" || echo "[build] WARN: widget not built; app installed without it"
     codesign --force --sign - "${INSTALL_DIR}" >/dev/null 2>&1 || true
     open "${INSTALL_DIR}"
     echo "[build] installed and launched: ${INSTALL_DIR}"

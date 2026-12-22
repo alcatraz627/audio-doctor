@@ -57,73 +57,6 @@ struct LiveMark: View {
     }
 }
 
-@MainActor
-final class SettingsWindow: NSObject, NSWindowDelegate {
-    private let model: DoctorModel
-    private var window: NSWindow?
-    init(model: DoctorModel) { self.model = model }
-
-    func show() {
-        if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 540),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                             backing: .buffered, defer: false)
-            w.title = "Audio Doctor Settings"
-            w.titlebarAppearsTransparent = true
-            w.isReleasedWhenClosed = false
-            w.delegate = self
-            w.contentViewController = NSHostingController(rootView: Scaled { [model] in SettingsView(model: model) })
-            w.setContentSize(NSSize(width: 720, height: 540))
-            w.center()
-            w.setFrameAutosaveName("AudioDoctorSettings")
-            DockPresence.decorate(w)
-            window = w
-        }
-        DockPresence.windowOpened()
-        window?.makeKeyAndOrderFront(nil)
-    }
-
-    func windowWillClose(_ notification: Notification) { DockPresence.windowClosed() }
-}
-
-struct SettingsView: View {
-    @ObservedObject var model: DoctorModel
-    @ObservedObject private var looks = LookStore.shared
-    @AppStorage("settingsPage") private var saved = "healing"
-    /// One page whatever was open last, for a picture.
-    var fixed: String?
-
-    static let pages: [SettingsKit.Page] = [
-        .init("healing", "Healing", "cross.case.fill", Color(red: 0.13, green: 0.66, blue: 0.62)),
-        .init("general", "General", "gearshape.fill", .gray),
-        .init("look", "Look", "paintbrush.fill", .blue),
-        .init("about", "About", "info.circle.fill", .indigo),
-    ]
-    static let facts = SettingsKit.Facts(
-        name: "Audio Doctor", line: "Sound on the device you want",
-        version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev",
-        repo: URL(string: "https://github.com/alcatraz627/audio-doctor")!,
-        places: [.init("App", "app", Bundle.main.bundlePath),
-                 .init("Log", "text.alignleft", "~/Library/Logs/Audio Doctor/activity.log"),
-                 .init("Settings", "gearshape", "~/Library/Preferences/\(Bundle.main.bundleIdentifier ?? "dev.audio-doctor.menubar").plist")])
-
-    var body: some View {
-        SettingsKit.Shell(Self.facts, pages: Self.pages, chosen: fixed.map(Binding.constant) ?? $saved,
-                          look: $looks.look, size: $looks.size,
-                          icon: { LiveMark(model: model) }, back: { SoundRings(model: model) }) { page in
-            switch page {
-            case "general": GeneralPage(model: model)
-            case "look": LookPage(model: model)
-            case "about":
-                SettingsKit.About(Self.facts, icon: { LiveMark(model: model) }, back: { SoundRings(model: model) },
-                                  checker: { SettingsKit.UpdateButton(Self.facts) })
-            default: HealingPage(model: model)
-            }
-        }
-        .frame(minWidth: 660.pt, minHeight: 440.pt)
-    }
-}
-
 /// A page whose preview stays put while the controls scroll under it.
 private struct PageBody<Preview: View, Content: View>: View {
     @ViewBuilder var preview: Preview
@@ -139,7 +72,7 @@ private struct PageBody<Preview: View, Content: View>: View {
     }
 }
 
-private struct HealingPage: View {
+struct HealingPage: View {
     @ObservedObject var model: DoctorModel
     var body: some View {
         PageBody {
@@ -179,7 +112,7 @@ private struct HealingPage: View {
     }
 }
 
-private struct GeneralPage: View {
+struct GeneralPage: View {
     @ObservedObject var model: DoctorModel
     @AppStorage(DockPresence.switcherKey) private var inSwitcher = DockPresence.switcherDefault
     @State private var confirmReset = false
@@ -223,7 +156,7 @@ private struct GeneralPage: View {
     }
 }
 
-private struct LookPage: View {
+struct LookPage: View {
     @ObservedObject var model: DoctorModel
     @ObservedObject private var looks = LookStore.shared
     var body: some View {
@@ -236,7 +169,7 @@ private struct LookPage: View {
             Card {
                 VStack(spacing: 10.pt) {
                     row("Theme", "System follows the Mac.", "circle.lefthalf.filled") { SettingsKit.LookPicker($looks.look) }
-                    row("Text size", "The panel, the hover card and both windows.", "textformat.size") { SettingsKit.SizePicker($looks.size) }
+                    row("Text size", "The panel, the hover card and this window.", "textformat.size") { SettingsKit.SizePicker($looks.size) }
                 }
             }
         }

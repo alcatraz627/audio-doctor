@@ -28,8 +28,8 @@ enum Capture {
             live.append(("tab-\(name)", AnyView(TabProbe(model: model, tester: tester, tab: tab)), 620))
         }
 
-        for p in SettingsView.pages {
-            live.append(("settings-\(p.id)", AnyView(SettingsView(model: model, fixed: p.id).frame(width: 720.pt, height: 560.pt)), 720.pt))
+        for p in DoctorView.tabs + DoctorView.settings {
+            live.append(("window-\(p.id)", AnyView(DoctorView(model: model, tester: tester, fixed: p.id).frame(width: 680.pt, height: 640.pt)), 680.pt))
         }
 
         // Before the first read: a model that was never started has no snapshot.

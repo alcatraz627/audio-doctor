@@ -13,7 +13,8 @@ here moves the owner's audio somewhere they did not ask for.
 | Core | `Sources/audio-doctor/Core/` | CoreAudio and Bluetooth reads, the tester, level meters |
 | Policy | `Sources/audio-doctor/Policy/` | Pure decisions: diagnosis, healing, settings |
 | Model | `Sources/audio-doctor/DoctorModel.swift` | Runs the policy and holds what the UI shows |
-| UI | `Sources/audio-doctor/UI/` | Menu bar icon, panel, hover card, Doctor window, Settings window |
+| UI | `Sources/audio-doctor/UI/` | Menu bar icon, panel, hover card, and the one window: Overview, Priority, Devices, Activity, Settings, About |
+| Desktop widget | `Widget/`, `Vendor/ClaudeMacWidget` (the kit's half) | Reads the file `UI/DesktopWidget.swift` writes; its buttons are heard there. Only the installed copy has it |
 | App menu | `Vendor/ClaudeMacKit` (copy of `../claude-mac-kit`; edit the kit, run its `scripts/kit-sync.sh`) | The shared menu bar, Dock presence and translucent backdrop |
 | Packaging | `build.sh`, `Resources/Info.plist` | Wraps the SwiftPM binary into a signed `.app` |
 
@@ -34,7 +35,7 @@ here moves the owner's audio somewhere they did not ask for.
 1. `./build.sh --test` passes.
 2. For a policy change, run the observe-only copy against real devices and read
    its explanations.
-3. For a UI change, open the panel and the Doctor window on the real screen, in
+3. For a UI change, open the panel and the window on the real screen, in
    dark and light. The panel's translucent backdrop only shows there.
 
 ## Release

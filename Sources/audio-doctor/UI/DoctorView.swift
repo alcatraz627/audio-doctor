@@ -1,52 +1,103 @@
 import ClaudeMacKit
 import SwiftUI
 
-/// The Doctor window. Four compact tabs that size to their content: what is
-/// happening now, your preference order, device visibility and recent activity,
-/// with a gear for the Settings window.
+/// Where the window is: a tab, or a page of its Settings tab.
+@MainActor
+final class WindowPlace: ObservableObject {
+    static let shared = WindowPlace()
+    @Published var id: String { didSet { UserDefaults.standard.set(id, forKey: "windowPlace") } }
+    private init() {
+        let kept = UserDefaults.standard.string(forKey: "windowPlace") ?? ""
+        id = (DoctorView.tabs + DoctorView.settings).contains { $0.id == kept } ? kept : "overview"
+    }
+    /// The page of Settings that was open last.
+    func openSettings() {
+        if !DoctorView.settings.contains(where: { $0.id == id }) { id = SettingsKit.settingsPage(in: DoctorView.settings) }
+    }
+}
+
+/// The app's one window: the banner, then its tabs. What is happening now, the
+/// order you prefer, which devices show, what happened lately, Settings and About.
 struct DoctorView: View {
     @ObservedObject var model: DoctorModel
     @ObservedObject var tester: AudioTester
-    var openSettings: () -> Void = {}
-    @State private var tab: Tab = .overview
+    @ObservedObject private var place = WindowPlace.shared
+    @ObservedObject private var looks = LookStore.shared
+    /// One place whatever is open, for a picture.
+    var fixed: String?
 
     enum Tab: String, CaseIterable, Identifiable {
         case overview = "Overview", priority = "Priority", devices = "Devices", activity = "Activity"
         var id: Self { self }
+        var page: SettingsKit.Page {
+            switch self {
+            case .overview: return .init("overview", rawValue, "waveform", .teal)
+            case .priority: return .init("priority", rawValue, "list.number", .blue)
+            case .devices:  return .init("devices", rawValue, "hifispeaker.2", .purple)
+            case .activity: return .init("activity", rawValue, "clock.arrow.circlepath", .orange)
+            }
+        }
+    }
+    static let tabs = Tab.allCases.map(\.page) + [.init("about", "About", "info.circle", .indigo)]
+    static let settings: [SettingsKit.Page] = [
+        .init("healing", "Healing", "cross.case.fill", Color(red: 0.13, green: 0.66, blue: 0.62)),
+        .init("general", "General", "gearshape.fill", .gray),
+        .init("look", "Look", "paintbrush.fill", .blue),
+    ]
+
+    private var at: String { fixed ?? place.id }
+    private var state: String {
+        guard model.hasRead else { return "Checking" }
+        if let f = model.findings.first(where: { $0.severity == Diagnosis.worst(model.findings) && $0.severity != .info }) { return f.title }
+        return model.settings.enabled ? "Sound is where you want it" : "Healing is off"
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $tab) {
-                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 440.pt)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .trailing) {
-                IconButton(symbol: "gearshape", label: "Settings", action: openSettings).padding(.trailing, Theme.l)
-            }
-            .padding(.top, Theme.m).padding(.bottom, Theme.m)
-
-            ScrollView {
-                Group {
-                    switch tab {
-                    case .overview: OverviewTab(model: model, tester: tester)
-                    case .priority: PriorityTab(model: model)
-                    case .devices: DevicesTab(model: model)
-                    case .activity: ActivityTab(model: model)
-                    }
-                }
-                .padding(.horizontal, Theme.l).padding(.bottom, Theme.l)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
+            SettingsKit.TopBar(Self.facts, state: state, tabs: Self.tabs, settings: Self.settings,
+                               place: fixed.map(Binding.constant) ?? $place.id, look: $looks.look, size: $looks.size,
+                               icon: { LiveMark(model: model) }, back: { SoundRings(model: model) })
+            content(at).id(at).transition(.opacity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.14), value: at)
+        .ignoresSafeArea(.container, edges: .top)
         // The window's backdrop is the system's translucent material; the
         // cards on it stay near-solid so their text reads on any wallpaper.
         .background(VisualEffect(material: .underWindowBackground).ignoresSafeArea())
-        .frame(minWidth: 600.pt, idealWidth: 660.pt, minHeight: 420.pt, idealHeight: 620.pt)
+        .frame(minWidth: 620.pt, idealWidth: 680.pt, minHeight: 460.pt, idealHeight: 640.pt)
     }
+
+    @ViewBuilder private func content(_ id: String) -> some View {
+        switch id {
+        case "priority": scroll { PriorityTab(model: model) }
+        case "devices": scroll { DevicesTab(model: model) }
+        case "activity": scroll { ActivityTab(model: model) }
+        case "healing": HealingPage(model: model)
+        case "general": GeneralPage(model: model)
+        case "look": LookPage(model: model)
+        case "about":
+            // The rings are in the banner just above.
+            SettingsKit.About(Self.facts, icon: { LiveMark(model: model) }, back: { Color.clear },
+                              checker: { SettingsKit.UpdateButton(Self.facts) })
+        default: scroll { OverviewTab(model: model, tester: tester) }
+        }
+    }
+
+    private func scroll<C: View>(@ViewBuilder _ tab: () -> C) -> some View {
+        ScrollView {
+            tab().padding(.horizontal, 20.pt).padding(.bottom, Theme.l).padding(.top, Theme.s)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+    }
+
+    static let facts = SettingsKit.Facts(
+        name: "Audio Doctor", line: "Sound on the device you want",
+        version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev",
+        repo: URL(string: "https://github.com/alcatraz627/audio-doctor")!,
+        places: [.init("App", "app", Bundle.main.bundlePath),
+                 .init("Log", "text.alignleft", "~/Library/Logs/Audio Doctor/activity.log"),
+                 .init("Settings", "gearshape", "~/Library/Preferences/\(Bundle.main.bundleIdentifier ?? "dev.audio-doctor.menubar").plist")])
 }
 
 /// A titled card, the building block of every tab.
