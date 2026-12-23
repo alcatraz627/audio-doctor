@@ -97,6 +97,69 @@
    "find": ".frame(maxHeight: room)",
    "replace": "",
    "suite": "self-test"
+  },
+  {
+   "name": "a call is amber, and red is kept for a stuck headset",
+   "file": "Sources/audio-doctor/Model/Model.swift",
+   "find": "return quiet && clientsAvailable ? .stuck : .call",
+   "replace": "return .stuck",
+   "suite": "self-test"
+  },
+  {
+   "name": "hiding one side of a device leaves the other shown",
+   "file": "Sources/audio-doctor/Policy/Settings.swift",
+   "find": "if let direction, direction != device.direction { return false }",
+   "replace": "",
+   "suite": "self-test"
+  },
+  {
+   "name": "the log and the timeline name the mic an app really uses",
+   "file": "Sources/audio-doctor/Model/Model.swift",
+   "find": "let named = d == .output ? app.outputDeviceIDs : app.inputDeviceIDs",
+   "replace": "let named: [UInt32] = []",
+   "suite": "self-test"
+  },
+  {
+   "name": "a list of apps that can't be read is not an empty one",
+   "file": "Sources/audio-doctor/Core/AudioSystem.swift",
+   "find": "CA.list(object,",
+   "replace": "CA.array(object,",
+   "suite": "self-test"
+  },
+  {
+   "name": "an output meter that failed is not live",
+   "file": "Sources/audio-doctor/Core/LevelMonitor.swift",
+   "find": "outputFailed ? .unavailable : .starting",
+   "replace": "outputFailed ? .live : .starting",
+   "suite": "self-test"
+  },
+  {
+   "name": "the mic in use is never called skipped",
+   "file": "Sources/audio-doctor/Policy/Healer.swift",
+   "find": "if dev.id == current?.id {",
+   "replace": "if dev.id.isEmpty {",
+   "suite": "self-test"
+  },
+  {
+   "name": "a fix is offered only for a mic that is there",
+   "file": "Sources/audio-doctor/Policy/Diagnosis.swift",
+   "find": "onHeadset ? otherMic.map { .use($0) } ?? .openLink(.sound)",
+   "replace": "onHeadset ? .use(otherMic ?? input!)",
+   "suite": "self-test"
+  },
+  {
+   "name": "one press leaves one kind of event",
+   "file": "Sources/audio-doctor/UI/DoctorView.swift",
+   "find": "only.formSymmetricDifference([k])",
+   "replace": "hide(k)",
+   "suite": "self-test"
+  },
+  {
+   "name": "a mistyped flag does not start the app",
+   "file": "Sources/audio-doctor/Flags.swift",
+   "find": "return .wrong(\"unknown: \\(a)\")",
+   "replace": "continue",
+   "suite": "self-test"
   }
  ]
 }
