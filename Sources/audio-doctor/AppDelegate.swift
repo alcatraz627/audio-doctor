@@ -2,6 +2,32 @@ import AppKit
 import ClaudeMacKit
 import SwiftUI
 
+/// What a second launch asks of the copy already running. Two copies would each
+/// move the sound back to their own choice of device, so only one goes on.
+/// `--observe` only watches: it may run beside the real one, and never answers for it.
+@MainActor
+enum Handoff {
+    /// True when this launch is the one that goes on.
+    static func claim(_ args: [String], in folder: URL, id: String = SingleInstance.bundleID) -> Bool {
+        if args.contains("--observe") || SingleInstance.claim(in: folder, id: id) { return true }
+        if args.contains("--open-settings") {
+            DistributedNotificationCenter.default().postNotificationName(settings(id), object: nil, userInfo: nil, deliverImmediately: true)
+        }
+        return false
+    }
+
+    static func listen(_ args: [String], id: String = SingleInstance.bundleID, show: @escaping @MainActor () -> Void,
+                       openSettings: @escaping @MainActor () -> Void) {
+        guard !args.contains("--observe") else { return }
+        SingleInstance.whenAsked(id: id, show: show)
+        DistributedNotificationCenter.default().addObserver(forName: settings(id), object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { openSettings() }
+        }
+    }
+
+    private static func settings(_ id: String) -> Notification.Name { .init(id + ".settings") }
+}
+
 /// Starts the app: the model, the menu-bar controller, and the Doctor window.
 ///
 /// Normally the app lives only in the menu bar. While the Doctor window is
@@ -25,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                   openDoctor: { [weak self] in self?.showDoctor() })
         LookStore.shared.look.apply()
         AppMenu.install(appName: "Audio Doctor", settings: (self, #selector(showSettings)))
-        SingleInstance.whenAsked { [weak self] in self?.showDoctor() }
+        Handoff.listen(args, show: { [weak self] in self?.showDoctor() }, openSettings: { [weak self] in self?.showSettings() })
         model.start()
         widget = DesktopWidget(model: model)
 

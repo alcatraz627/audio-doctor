@@ -101,6 +101,19 @@ enum SelfTest {
         check(now.headline != drawn.headline, "another next device draws the widget again")
     }
 
+    /// A second launch reaches the copy that runs, with what it asked for, and never a copy that only watches.
+    @MainActor private static func aSecondLaunchIsHeardOnce() {
+        let id = "audio-doctor-selftest-\(getpid())", folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var heard: [String] = []
+        Handoff.listen([], id: id, show: { heard.append("show") }, openSettings: { heard.append("settings") })
+        Handoff.listen(["--observe"], id: id, show: { heard.append("watcher") }, openSettings: { heard.append("watcher") })
+        check(Handoff.claim([], in: folder, id: id) && Handoff.claim(["--observe"], in: folder, id: id), "the first copy goes on, and one that only watches")
+        check(!Handoff.claim(["--open-settings"], in: folder, id: id), "a second copy does not go on")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        check(heard == ["show", "settings"], "a second launch for Settings opens Settings, in the running copy alone: \(heard)")
+    }
+
     static func rehearsalLeavesNothingBehind() {
         MainActor.assumeIsolated {
             let tester = AudioTester(live: false)
@@ -428,6 +441,7 @@ enum SelfTest {
             closingThePanelEndsTheMeters()
             aQuietRoomIsComparedAsMeasured()
             aWidgetButtonDoesWhatItSays()
+            aSecondLaunchIsHeardOnce()
         }
         rehearsalLeavesNothingBehind()
 
