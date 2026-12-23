@@ -66,7 +66,7 @@ What keeps it there:
 
 ## Release
 
-Bump `CFBundleShortVersionString` in `Resources/Info.plist`, add the
+Bump `VERSION` (`build.sh` stamps it into the app), add the
 `CHANGELOG.md` entry, run the self-test, commit and push, then
 `gh release create vX.Y.Z --notes-file <notes>`.
 

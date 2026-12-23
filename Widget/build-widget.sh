@@ -11,7 +11,7 @@ source "${ROOT}/Vendor/ClaudeMacWidget/build.sh"
 W_MODULE=AudioDoctorWidget
 W_ID=dev.audio-doctor.menubar.widget
 W_NAME="Audio Doctor"
-W_VERSION="$(plutil -extract CFBundleShortVersionString raw "${ROOT}/Resources/Info.plist")"
+W_VERSION="$(cat "${ROOT}/VERSION")"
 W_WORK="${ROOT}/.build"
 W_READS=("/Library/Application Support/Audio Doctor/widget/" "/Library/Application Support/sys-monitor/shared/")
 W_INTENTS=("NextOutput|Next output" "NextMic|Next microphone" "ToggleHealing|Healing on or off")

@@ -32,6 +32,12 @@ EXEC="audio-doctor"
 INSTALL_DIR="${HOME}/Applications/${APP}"
 DEV_DIR=".build/dev/Audio Doctor Dev.app"
 DEV_EXEC="audio-doctor-dev"
+VERSION="$(cat VERSION)"
+
+stamp() {   # <Info.plist>: VERSION is the one place the version is written
+    plutil -replace CFBundleShortVersionString -string "${VERSION}" "$1"
+    plutil -replace CFBundleVersion -string "${VERSION}" "$1"
+}
 
 # The app draws its own icon (IconArt.swift); render it and pack it as .icns.
 bundle_icon() {
@@ -63,6 +69,7 @@ case "$mode" in
             -e "s#<string>${EXEC}</string>#<string>${DEV_EXEC}</string>#" \
             -e 's#<string>Audio Doctor</string>#<string>Audio Doctor Dev</string>#g' \
             Resources/Info.plist > "${DEV_DIR}/Contents/Info.plist"
+        stamp "${DEV_DIR}/Contents/Info.plist"
         bundle_icon ".build/debug/${EXEC}" "${DEV_DIR}"
         cp -f CHANGELOG.md "${DEV_DIR}/Contents/Resources/CHANGELOG.md"
         app_sign "${DEV_DIR}"
@@ -78,6 +85,7 @@ swift build -c release -q
 mkdir -p "${APP}/Contents/MacOS"
 cp -f ".build/release/${EXEC}" "${APP}/Contents/MacOS/${EXEC}"
 cp -f Resources/Info.plist "${APP}/Contents/Info.plist"
+stamp "${APP}/Contents/Info.plist"
 mkdir -p "${APP}/Contents/Resources"
 cp -f CHANGELOG.md "${APP}/Contents/Resources/CHANGELOG.md"
 bundle_icon ".build/release/${EXEC}" "${APP}"

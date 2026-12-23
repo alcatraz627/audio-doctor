@@ -21,7 +21,7 @@
   },
   {
    "name": "installed",
-   "run": "test \"$(plutil -extract CFBundleShortVersionString raw ~/Applications/Audio\\ Doctor.app/Contents/Info.plist)\" = \"$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)\" && codesign --verify --deep ~/Applications/Audio\\ Doctor.app",
+   "run": "test \"$(plutil -extract CFBundleShortVersionString raw ~/Applications/Audio\\ Doctor.app/Contents/Info.plist)\" = \"$(cat VERSION)\" && codesign --verify --deep ~/Applications/Audio\\ Doctor.app",
    "set": "full",
    "proves": "the installed copy is this version and its signature holds, which is what keeps its permissions"
   },
