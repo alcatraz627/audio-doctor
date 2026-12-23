@@ -2,7 +2,7 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
-## Unreleased
+## 0.5.0 (2026-12-24)
 
 ### Added
 - Devices shows each device's place on your list, why the one in use is in use, and how much its format carries. A device that isn't on your list has Add to Priority.
