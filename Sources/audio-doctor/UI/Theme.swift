@@ -18,6 +18,10 @@ enum Theme {
     static let brand = LinearGradient(colors: [Color(red: 0.13, green: 0.78, blue: 0.72), Color(red: 0.36, green: 0.42, blue: 0.95)],
                                       startPoint: .leading, endPoint: .trailing)
     static let teal = Color(red: 0.13, green: 0.74, blue: 0.69)
+    /// Teal for words, darker on a white card.
+    static let tealInk = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(red: 0.13, green: 0.74, blue: 0.69, alpha: 1) : NSColor(red: 0, green: 0.48, blue: 0.45, alpha: 1)
+    })
     static let indigo = Color(red: 0.40, green: 0.45, blue: 0.96)
 
     /// An opaque backdrop, for the few places that must not show the desktop.
@@ -34,11 +38,27 @@ enum Theme {
     /// A recessed well inside a card (meters, tracks).
     static let well = Color.primary.opacity(0.07)
 
+    /// Words that matter less than what they stand beside and still have to be read: a
+    /// label, a scale, a time. The system's third shade is for marks nobody needs to read.
+    static let quiet = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.62) : NSColor(white: 0, alpha: 0.6)
+    })
+
+    /// Orange for words. The system's own is too pale to read on a white card.
+    static let amber = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemOrange : NSColor(red: 0.74, green: 0.36, blue: 0, alpha: 1)
+    })
+
+    /// Yellow that shows on white as well as on black.
+    static let yellow = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow : NSColor(red: 0.80, green: 0.60, blue: 0, alpha: 1)
+    })
+
     static func title(_ size: CGFloat = 13) -> Font { .system(size: size * TextSize.factor, weight: .semibold, design: .rounded) }
-    static var label: Font { Font.system(size: 9.pt, weight: .bold, design: .rounded) }
+    static var label: Font { Font.system(size: 10.5.pt, weight: .semibold, design: .rounded) }
     static var body: Font { Font.system(size: 12.pt) }
     static var small: Font { Font.system(size: 10.5.pt) }
-    static var mono: Font { Font.system(size: 10.pt, weight: .medium).monospacedDigit() }
+    static var mono: Font { Font.system(size: 10.5.pt, weight: .medium).monospacedDigit() }
 }
 
 /// A rounded card with the standard fill, hairline border and padding.
@@ -59,6 +79,6 @@ extension View {
 
     /// Small caps section label, e.g. OUTPUT.
     func sectionLabel() -> some View {
-        font(Theme.label).foregroundStyle(.tertiary).tracking(0.6)
+        font(Theme.label).foregroundStyle(Theme.quiet).tracking(0.4)
     }
 }

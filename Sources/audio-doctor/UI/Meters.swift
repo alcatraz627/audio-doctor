@@ -119,11 +119,13 @@ final class SegmentMeterView: MeterView {
 // MARK: Spectrum
 
 /// Bars from 50 Hz to 20 kHz, each with a cap that stays up a moment and then
-/// falls. From `cut` up the bars are red over a red wash: the range a call-mode
-/// headset can't carry. The bar under the pointer stays lit while the rest dim.
+/// falls. From `cut` up the bars take a warning colour over a wash of it: the range the output's
+/// format can't carry. The bar under the pointer stays lit while the rest dim.
 struct Spectrum: NSViewRepresentable {
     let levels: LevelMonitor
     let cut: Int?
+    /// In call mode with nothing recording: the lost range is red, and not amber.
+    let stuck: Bool
     let pointed: Int?
 
     func makeNSView(context: Context) -> SpectrumView {
@@ -132,7 +134,7 @@ struct Spectrum: NSViewRepresentable {
         return v
     }
 
-    func updateNSView(_ v: SpectrumView, context: Context) { v.mark(cut: cut, pointed: pointed) }
+    func updateNSView(_ v: SpectrumView, context: Context) { v.mark(cut: cut, stuck: stuck, pointed: pointed) }
 }
 
 final class SpectrumView: MeterView {
@@ -142,7 +144,7 @@ final class SpectrumView: MeterView {
     private let lost = CALayer(), edge = CAShapeLayer()
     private var values = [Float](repeating: 0, count: Levels.bandCount)
     private var held = [Float](repeating: 0, count: Levels.bandCount)
-    private var cut: Int?, pointed: Int?
+    private var cut: Int?, stuck = false, pointed: Int?
 
     override init() {
         super.init()
@@ -161,8 +163,8 @@ final class SpectrumView: MeterView {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func mark(cut c: Int?, pointed p: Int?) {
-        if c != cut { cut = c; refresh(glide: false) }
+    func mark(cut c: Int?, stuck s: Bool, pointed p: Int?) {
+        if c != cut || s != stuck { (cut, stuck) = (c, s); refresh(glide: false) }
         if p != pointed { pointed = p; glide(over: 0.13) { emphasise() } }
     }
 
@@ -186,18 +188,17 @@ final class SpectrumView: MeterView {
     private func capY(_ i: Int) -> CGFloat { min(bounds.height - 1.pt, bounds.height * CGFloat(held[i]) + 2.pt) }
 
     override func place() {
-        let w = bounds.width / CGFloat(bars.count)
-        let red = NSColor.systemRed
+        let w = bounds.width / CGFloat(bars.count), tint = stuck ? NSColor.systemRed : .systemOrange
         for i in bars.indices {
             let dropped = cut.map { i >= $0 } ?? false
             bars[i].position = CGPoint(x: CGFloat(i) * w + 1, y: 0)
             bars[i].bounds = CGRect(x: 0, y: 0, width: w - 2, height: height(values[i]))
             bars[i].cornerRadius = 1.4.pt
             fills[i].frame = CGRect(x: 0, y: 0, width: w - 2, height: bounds.height)
-            fills[i].colors = dropped ? [red.withAlphaComponent(0.55).cgColor, red.withAlphaComponent(0.55).cgColor]
+            fills[i].colors = dropped ? [tint.withAlphaComponent(0.55).cgColor, tint.withAlphaComponent(0.55).cgColor]
                 : [NSColor(Theme.teal).cgColor, NSColor(Theme.indigo).cgColor]
             caps[i].bounds = CGRect(x: 0, y: 0, width: w - 2, height: 1.2.pt)
-            caps[i].backgroundColor = (dropped ? red : .labelColor).withAlphaComponent(0.45).cgColor
+            caps[i].backgroundColor = (dropped ? tint : .labelColor).withAlphaComponent(0.45).cgColor
         }
         for i in caps.indices { caps[i].position = CGPoint(x: CGFloat(i) * w + w / 2, y: capY(i)) }
         let x = CGFloat(cut ?? 0) * w
@@ -205,12 +206,12 @@ final class SpectrumView: MeterView {
         edge.isHidden = cut == nil
         lost.frame = CGRect(x: x, y: 0, width: bounds.width - x, height: bounds.height)
         lost.cornerRadius = 4.pt
-        lost.backgroundColor = red.withAlphaComponent(0.14).cgColor
+        lost.backgroundColor = tint.withAlphaComponent(0.14).cgColor
         let line = CGMutablePath()
         line.move(to: CGPoint(x: x, y: 0))
         line.addLine(to: CGPoint(x: x, y: bounds.height))
         edge.path = line
-        edge.strokeColor = red.cgColor
+        edge.strokeColor = tint.cgColor
         emphasise()
     }
 
@@ -228,11 +229,11 @@ final class SpectrumView: MeterView {
 
 // MARK: Mic strip
 
-/// The last 30 seconds of the mic as a strip of voice, newest at the right.
-/// What rises above the room is teal; what the room alone makes is grey.
+/// The last 30 seconds of the mic as a strip, newest at the right.
+/// What rises above the noise floor is teal; the rest is grey.
 struct MicStrip: NSViewRepresentable {
     let levels: LevelMonitor
-    let room: Float?
+    let floor: Float?
     let pointed: Int?
 
     func makeNSView(context: Context) -> MicStripView {
@@ -241,25 +242,25 @@ struct MicStrip: NSViewRepresentable {
         return v
     }
 
-    func updateNSView(_ v: MicStripView, context: Context) { v.mark(room: room, pointed: pointed) }
+    func updateNSView(_ v: MicStripView, context: Context) { v.mark(floor: floor, pointed: pointed) }
 }
 
 final class MicStripView: MeterView {
-    private let quiet = CAShapeLayer(), voice = CAShapeLayer(), spot = CAShapeLayer(), floor = CAShapeLayer()
+    private let quiet = CAShapeLayer(), voice = CAShapeLayer(), spot = CAShapeLayer(), line = CAShapeLayer()
     private var points: [Float] = []
-    private var room: Float?, pointed: Int?
+    private var floor: Float?, pointed: Int?
 
     override init() {
         super.init()
-        [quiet, voice, spot, floor].forEach(stage.addSublayer)
-        floor.lineDashPattern = [2, 3]
-        floor.lineWidth = 1
+        [quiet, voice, spot, line].forEach(stage.addSublayer)
+        line.lineDashPattern = [2, 3]
+        line.lineWidth = 1
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func mark(room r: Float?, pointed p: Int?) {
-        guard r != room || p != pointed else { return }
-        (room, pointed) = (r, p)
+    func mark(floor r: Float?, pointed p: Int?) {
+        guard r != floor || p != pointed else { return }
+        (floor, pointed) = (r, p)
         redraw()
     }
 
@@ -284,19 +285,19 @@ final class MicStripView: MeterView {
             let slot = first + i, v = Levels.unit(db: db)
             let h = max(1.5.pt, bounds.height * CGFloat(v)), w = max(1, step - 1.2)
             let bar = CGRect(x: CGFloat(slot) * step, y: 0, width: w, height: h)
-            let into = pointed == slot ? c : v > (room ?? 0) + 0.06 ? b : a
+            let into = pointed == slot ? c : v > (floor ?? 0) + 0.06 ? b : a
             into.addRoundedRect(in: bar, cornerWidth: min(w, h) / 2, cornerHeight: min(w, h) / 2)
         }
         (quiet.path, voice.path, spot.path) = (a, b, c)
         quiet.fillColor = NSColor.labelColor.withAlphaComponent(0.22).cgColor
         voice.fillColor = NSColor(Theme.teal).withAlphaComponent(pointed == nil ? 0.9 : 0.4).cgColor
         spot.fillColor = NSColor(Theme.teal).cgColor
-        let line = CGMutablePath()
-        let y = bounds.height * CGFloat(room ?? 0)
-        line.move(to: CGPoint(x: 0, y: y))
-        line.addLine(to: CGPoint(x: bounds.width, y: y))
-        floor.path = line
-        floor.isHidden = room == nil
-        floor.strokeColor = NSColor.secondaryLabelColor.cgColor
+        let across = CGMutablePath()
+        let y = bounds.height * CGFloat(floor ?? 0)
+        across.move(to: CGPoint(x: 0, y: y))
+        across.addLine(to: CGPoint(x: bounds.width, y: y))
+        line.path = across
+        line.isHidden = floor == nil
+        line.strokeColor = NSColor.secondaryLabelColor.cgColor
     }
 }

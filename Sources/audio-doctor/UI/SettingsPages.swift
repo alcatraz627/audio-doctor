@@ -94,10 +94,10 @@ struct HealingPage: View {
                                   "cross.case", $model.settings.enabled).disabled(model.observeOnly).setting("heal")
                     if model.observeOnly {
                         Text("Launched with --observe, so nothing is changed this session.")
-                            .font(Theme.small).foregroundStyle(.orange)
+                            .font(Theme.small).foregroundStyle(Theme.amber)
                     }
-                    SettingToggle("Keep headsets in stereo",
-                                  "While a Bluetooth headset plays, use a different mic so it never drops to call quality.",
+                    SettingToggle("Prefer another mic for stereo",
+                                  "While a Bluetooth headset plays, its own mic is used only when no other mic on your list is connected.",
                                   "headphones", $model.settings.avoidCallMode).setting("stereo")
                     SettingToggle("Unstick call mode",
                                   "After a call ends, if the headset stays in call mode with nothing recording anywhere, reconnect it (up to twice an hour).",
@@ -124,12 +124,12 @@ struct GeneralPage: View {
                                   Binding(get: { model.loginState != .off }, set: { model.setLaunchAtLogin($0) })).setting("login")
                     if model.loginState == .needsApproval {
                         HStack(spacing: 6.pt) {
-                            Text("macOS needs you to allow it in Login Items.").font(Theme.small).foregroundStyle(.orange)
+                            Text("macOS needs you to allow it in Login Items.").font(Theme.small).foregroundStyle(Theme.amber)
                             ActionButton(action: .openLink(.loginItems), primary: true) { SystemLink.loginItems.open() }
                         }
                     }
                     if let err = model.loginError {
-                        Text(err).font(Theme.small).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        Text(err).font(Theme.small).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
                     }
                     SettingToggle("Show in Dock and app switcher", "While a window is open. macOS shows the two together.", "dock.rectangle",
                                   Binding(get: { inSwitcher }, set: { inSwitcher = $0; DockPresence.apply() })).setting("dock")
@@ -143,16 +143,21 @@ struct GeneralPage: View {
                 }
             }
             .setting("system")
-            HStack {
-                Spacer()
-                Button("Reset preferences", role: .destructive) { confirmReset = true }
-                    .controlSize(.small).setting("reset")
+            Card(title: "Reset") {
+                HStack(spacing: Theme.m) {
+                    SettingLabel(title: "Reset preferences",
+                                 detail: "Your device lists, hidden devices and healing switches. Startup, Dock and look stay.",
+                                 symbol: "arrow.counterclockwise")
+                    Spacer()
+                    ChipButton(title: "Reset", symbol: "arrow.counterclockwise", tint: .red) { confirmReset = true }
                     .confirmationDialog("Reset Audio Doctor's preferences?", isPresented: $confirmReset) {
                         Button("Reset", role: .destructive) { model.settings = .defaults }
                     } message: {
-                        Text("Your device order, hidden devices and behaviour switches go back to the defaults.")
+                        Text("Your device lists, hidden devices and healing switches go back to the defaults.")
                     }
+                }
             }
+            .setting("reset")
         }
     }
 }

@@ -74,12 +74,14 @@ struct DeviceInfo: Identifiable, Hashable {
     }
 
     var formatLabel: String {
-        guard sampleRate >= 1000 else { return "format unknown" }
-        let khz = String(format: "%g kHz", (sampleRate / 100).rounded() / 10)
-        // Call mode is mono whatever the stream config claims.
-        let ch = isInCallMode || channels == 1 ? "mono" : channels == 2 ? "stereo" : "\(channels) ch"
-        return "\(ch) · \(khz)"
+        rateLabel.map { "\(channelLabel) · \($0)" } ?? "format unknown"
     }
+
+    /// "48 kHz", or nil when the device doesn't say.
+    var rateLabel: String? { sampleRate >= 1000 ? String(format: "%g kHz", (sampleRate / 100).rounded() / 10) : nil }
+
+    /// Call mode is mono whatever the stream config claims.
+    var channelLabel: String { isInCallMode || channels == 1 ? "mono" : channels == 2 ? "stereo" : "\(channels) ch" }
 
     /// True when two endpoints are the same physical gadget, such as the
     /// speaker side and the mic side of one headset.
@@ -154,6 +156,33 @@ struct AudioSnapshot {
 
     func device(objectID: UInt32, _ direction: Direction) -> DeviceInfo? {
         devices.first { $0.objectID == objectID && $0.direction == direction }
+    }
+
+    /// The devices an app is using in one direction. One that names none is on the default;
+    /// empty when it isn't using sound that way, or uses a device that isn't shown.
+    func devices(of app: ClientInfo, _ d: Direction) -> [DeviceInfo] {
+        guard d == .output ? app.isPlaying : app.isRecording else { return [] }
+        let named = d == .output ? app.outputDeviceIDs : app.inputDeviceIDs
+        return (named.isEmpty ? [d == .output ? defaultOutputID : defaultInputID] : named).compactMap { device(objectID: $0, d) }
+    }
+
+    /// The apps playing to or recording from this device right now.
+    func users(of device: DeviceInfo) -> [ClientInfo] {
+        clients.filter { devices(of: $0, device.direction).contains { $0.id == device.id } }
+    }
+
+    /// Whether a headset is in call mode, and if so whether that is a call or a fault.
+    enum CallState { case call, stuck }
+
+    /// Nil for a device in its usual quality. A headset is stuck only when everything that
+    /// records can be seen and nothing does; its mic is in a call while something records from it.
+    func callState(_ device: DeviceInfo) -> CallState? {
+        if device.direction == .input {
+            return device.transport.isBluetooth && users(of: device).contains { !$0.isSelf } ? .call : nil
+        }
+        guard device.isInCallMode else { return nil }
+        let quiet = recorders(onHardwareOf: device).isEmpty && !headsetMicOpen(device) && !virtualInputRunning
+        return quiet && clientsAvailable ? .stuck : .call
     }
 
     /// Apps recording from any endpoint on the same hardware as `device`.

@@ -27,7 +27,7 @@ enum Capture {
             ("hover", AnyView(HoverCard(model: model).padding(1)), nil),
         ]
         for (name, tab) in tabs {
-            live.append(("tab-\(name)", AnyView(TabProbe(model: model, tester: tester, tab: tab)), 620))
+            live.append(("tab-\(name)", AnyView(TabProbe(model: model, tester: tester, tab: tab)), 680.pt))
         }
 
         for p in DoctorView.tabs + DoctorView.settings {
@@ -39,26 +39,26 @@ enum Capture {
         let checking: [Item] = [
             ("menu-checking", AnyView(MenuView(model: fresh, tester: tester, levels: LevelMonitor(model: fresh), openDoctor: {}).padding(1)), nil),
             ("hover-checking", AnyView(HoverCard(model: fresh).padding(1)), nil),
-            ("tab-overview-checking", AnyView(TabProbe(model: fresh, tester: tester, tab: .overview)), 620),
+            ("tab-overview-checking", AnyView(TabProbe(model: fresh, tester: tester, tab: .overview)), 680.pt),
         ]
         let slow: [Item] = [
             ("menu-slow", AnyView(MenuView(model: model, tester: tester, levels: LevelMonitor(model: model), openDoctor: {}).padding(1)), nil),
             ("hover-slow", AnyView(HoverCard(model: model).padding(1)), nil),
-            ("tab-overview-slow", AnyView(TabProbe(model: model, tester: tester, tab: .overview)), 620),
+            ("tab-overview-slow", AnyView(TabProbe(model: model, tester: tester, tab: .overview)), 680.pt),
         ]
         let stuck: [Item] = [
             ("menu-stuck", AnyView(MenuView(model: model, tester: tester, levels: LevelMonitor(model: model), openDoctor: {}).padding(1)), nil),
             ("hover-stuck", AnyView(HoverCard(model: model).padding(1)), nil),
-            ("tab-overview-stuck", AnyView(TabProbe(model: model, tester: tester, tab: .overview)), 620),
+            ("tab-overview-stuck", AnyView(TabProbe(model: model, tester: tester, tab: .overview)), 680.pt),
         ]
         let busyFinding = Finding(id: "callmode", severity: .info, title: "Reconnecting Bose QC45",
                                   detail: "Try 2 of 3. Audio drops while it reconnects, and it can take up to a minute.", busy: true)
         let reconnect: [Item] = [
             ("finding-busy", AnyView(FindingRow(finding: busyFinding, compact: false) { _ in }
-                .card(padding: Theme.l).frame(width: 600).padding(8)), 620),
+                .card(padding: Theme.l).frame(width: 600).padding(8)), 680.pt),
         ]
         // The Test card with its own padding, so each wait reads at the size it has in the window.
-        func testCard(_ name: String) -> Item { (name, AnyView(TestProbe(model: model, tester: tester)), 620) }
+        func testCard(_ name: String) -> Item { (name, AnyView(TestProbe(model: model, tester: tester)), 680.pt) }
         func menu(_ name: String) -> Item {
             (name, AnyView(MenuView(model: model, tester: tester, levels: LevelMonitor(model: model), openDoctor: {}).padding(1)), nil)
         }
@@ -87,42 +87,59 @@ enum Capture {
 
     /// The same screens with a made-up desk behind them, and each thing the pointer can light, lit.
     private static func posed(model: DoctorModel, tester: AudioTester) -> [(setup: () -> Void, items: [Item])] {
-        let sound = LevelMonitor(model: model, fixed: .sample)
+        // Each desk with the sound it would have: a mic is metered only in the call.
+        let sound = LevelMonitor(model: model, fixed: .sample), music = LevelMonitor(model: model, fixed: .playingOnly)
+        let silent = LevelMonitor(model: model, fixed: LevelMonitor.Reading())
+        var failed = LevelMonitor.Reading()
+        failed.outputFailed = true
+        let noOutput = LevelMonitor(model: model, fixed: failed)
+        var held = LevelMonitor.Reading()
+        (held.outputRunning, held.outputBlocked) = (true, true)
+        let blocked = LevelMonitor(model: model, fixed: held)
         func menu(_ levels: LevelMonitor) -> AnyView {
             AnyView(MenuView(model: model, tester: tester, levels: levels, openDoctor: {}).padding(1))
         }
-        func tab<V: View>(_ v: @autoclosure @escaping () -> V) -> AnyView { AnyView(Later { v() }.padding(16).frame(width: 620).fixedSize(horizontal: false, vertical: true)) }
+        func tab<V: View>(_ v: @autoclosure @escaping () -> V) -> AnyView { AnyView(Later { v() }.padding(20.pt).frame(width: 680.pt).fixedSize(horizontal: false, vertical: true)) }
         func levels(_ spot: LevelsCard.Spot) -> AnyView {
-            AnyView(Later { LevelsCard(levels: sound, output: model.snapshot.current(.output), spot: spot) }.frame(width: 316.pt).padding(12))
+            AnyView(Later { LevelsCard(levels: sound, output: model.snapshot.current(.output), call: .call, spot: spot) }.frame(width: 316.pt).padding(12))
         }
-        func scene(_ name: String) -> [Item] {
-            [("\(name)-menu", menu(sound), nil), ("\(name)-hover", AnyView(HoverCard(model: model).padding(1)), nil),
-             ("\(name)-overview", tab(OverviewTab(model: model, tester: tester)), 620),
-             ("\(name)-priority", tab(PriorityTab(model: model)), 620),
-             ("\(name)-devices", tab(DevicesTab(model: model)), 620),
-             ("\(name)-activity", tab(ActivityTab(model: model)), 620)]
+        func scene(_ name: String, _ levels: LevelMonitor) -> [Item] {
+            [("\(name)-menu", menu(levels), nil), ("\(name)-hover", AnyView(HoverCard(model: model).padding(1)), nil),
+             ("\(name)-overview", tab(OverviewTab(model: model, tester: tester)), 680.pt),
+             ("\(name)-priority", tab(PriorityTab(model: model)), 680.pt),
+             ("\(name)-devices", tab(DevicesTab(model: model)), 680.pt),
+             ("\(name)-activity", tab(ActivityTab(model: model)), 680.pt)]
         }
+        // As the owner sees them, with healing on. It is never started, so it changes nothing.
+        let own = DoctorModel(observeOnly: false)
         let chrome = "app-\(DoctorModel.Scene.chromePID)"
         let bose = DoctorModel.Scene.bose
         func row(_ d: DeviceInfo, hidden: Bool = false, hover: Bool) -> some View {
-            DeviceRow(device: d, hidden: hidden, inUse: !hidden, users: hidden ? [] : model.snapshot.clients, hover: hover) { _ in }
+            DeviceRow(device: d, hidden: hidden, inUse: !hidden, rank: hidden ? nil : 0, users: hidden ? [] : model.snapshot.clients, hover: hover) { _ in }
         }
         func rank(_ i: Int, _ name: String, _ symbol: String, inUse: Bool, hover: Bool) -> some View {
-            PriorityRow(index: i, name: name, symbol: symbol, connected: inUse, inUse: inUse, hidden: false, canMoveUp: i > 0,
-                        canMoveDown: true, moveUp: {}, moveDown: {}, remove: {}, hover: hover).frame(height: 32.pt)
+            PriorityRow(index: i, name: name, symbol: symbol, connected: inUse, inUse: inUse, hidden: false, last: 2, move: { _ in }, remove: {},
+                        hover: hover).frame(height: OrderList.rowH)
         }
         return [
-            ({ tester.poseForCapture(); model.poseForCapture(.music) }, scene("music")),
-            ({ model.poseForCapture(.empty) }, scene("empty")),
-            ({ model.poseForCapture(.call) }, scene("call") + [
+            ({ tester.poseForCapture(); model.poseForCapture(.music) }, scene("music", music) + [("music-menu-blocked", menu(blocked), nil)]),
+            ({ model.poseForCapture(.empty) }, scene("empty", silent)),
+            ({ model.poseForCapture(.stuck) }, scene("stuckcall", music)),
+            ({ model.poseForCapture(.unread) }, scene("unread", noOutput)),
+            ({ model.poseForCapture(.call); own.poseForCapture(.call) }, scene("call", sound) + [
+                ("call-activity-filtered", tab(ActivityTab(model: model, filter: { var f = EventFilter(); f.press(.warning); return f }())), 680.pt),
+                ("call-window-activity", AnyView(Later { DoctorView(model: model, tester: tester, fixed: "activity") }.frame(width: 680.pt, height: 640.pt)), 680.pt),
+                ("call-window-overview", AnyView(Later { DoctorView(model: model, tester: tester, fixed: "overview") }.frame(width: 680.pt, height: 640.pt)), 680.pt),
+                ("own-menu", AnyView(Later { MenuView(model: own, tester: tester, levels: sound, openDoctor: {}) }.padding(1)), nil),
+                ("own-hover", AnyView(Later { HoverCard(model: own) }.padding(1)), nil),
                 // A screen with less room than the panel would like.
                 ("call-menu-short", AnyView(MenuView(model: model, tester: tester, levels: sound, room: 420, openDoctor: {}).padding(1)), nil),
-                ("lit-route-app", tab(OverviewTab(model: model, tester: tester, pointed: chrome)), 620),
-                ("lit-route-device", tab(OverviewTab(model: model, tester: tester, pointed: "spk-\(bose.id)")), 620),
+                ("lit-route-app", tab(OverviewTab(model: model, tester: tester, pointed: chrome)), 680.pt),
+                ("lit-route-device", tab(OverviewTab(model: model, tester: tester, pointed: "spk-\(bose.id)")), 680.pt),
                 ("lit-meter", levels(.left), nil), ("lit-band", levels(.band(14)), nil), ("lit-band-lost", levels(.band(33)), nil),
                 ("lit-mic-strip", levels(.moment(60)), nil),
-                ("lit-timeline", tab(ActivityTab(model: model, pointer: 400)), 620),
-                ("lit-event", tab(ActivityTab(model: model, row: 3)), 620),
+                ("lit-timeline", tab(ActivityTab(model: model, pointer: 400)), 680.pt),
+                ("lit-event", tab(ActivityTab(model: model, row: 3)), 680.pt),
                 ("lit-rows", AnyView(Later { VStack(spacing: 4) {
                     rank(0, "Big Bose", "headphones", inUse: true, hover: true)
                     rank(1, "OnePlus Buds Pro 3", "earbuds", inUse: false, hover: true)
@@ -198,8 +215,8 @@ private struct TabProbe: View {
             case .activity: ActivityTab(model: model)
             }
         }
-        .padding(16)
-        .frame(width: 620)
+        .padding(20.pt)
+        .frame(width: 680.pt)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -211,8 +228,8 @@ private struct TestProbe: View {
 
     var body: some View {
         TestCard(model: model, tester: tester)
-            .padding(16)
-            .frame(width: 620)
+            .padding(20.pt)
+            .frame(width: 680.pt)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -240,6 +257,22 @@ extension DoctorModel {
         static var music: Scene { make(call: false) }
         /// A browser call that opened the headset's own mic and dropped it to call mode.
         static var call: Scene { make(call: true) }
+        /// The call has ended and the headset has not come back to stereo.
+        static var stuck: Scene {
+            var s = make(call: true)
+            s.overrides = [:]
+            s.snapshot.defaultInputID = SelfTest.mbpMic.objectID
+            s.snapshot.clients = s.snapshot.clients.filter { !$0.isRecording }
+            s.history.append(HistorySample(s.snapshot, at: Date().addingTimeInterval(-40)))
+            return s
+        }
+        /// macOS won't say which apps use sound.
+        static var unread: Scene {
+            var s = make(call: false)
+            s.snapshot.clients = []
+            s.snapshot.clientsAvailable = false
+            return s
+        }
         /// Nothing connected, nothing listed, nothing yet.
         static var empty: Scene {
             var s = Scene()
@@ -267,7 +300,11 @@ extension DoctorModel {
                          sample(6.8, t.boseOut, t.mbpMic, ["Music"], []),
                          HistorySample(at: ago(5.2), output: nil, input: nil, playing: [], recording: [], gap: true),
                          sample(4.4, t.boseOut, t.mbpMic, ["Music"], [])]
-            if call { s.history.append(sample(2.1, t.boseOutCall, t.boseMic, ["Google Chrome", "Music"], ["Google Chrome"])) }
+            if call {
+                s.history.append(HistorySample(s.snapshot, at: ago(2.1)))
+                // Automatic never picks this mic while there is another, so somebody did.
+                s.overrides = [.input: DeviceRef(t.boseMic)]
+            }
             func entry(_ m: Double, _ k: LogEntry.Kind, _ text: String) -> LogEntry { LogEntry(at: ago(m), kind: k, text: text) }
             s.log = [entry(4.4, .info, "Mac woke up; waiting 10 s for devices to settle"), entry(5.2, .info, "Mac going to sleep"),
                      entry(6.8, .app, "Music started playing on Big Bose"),

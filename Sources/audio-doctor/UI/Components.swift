@@ -57,6 +57,8 @@ extension Severity {
         }
     }
 
+    var ink: Color { self == .warn ? Theme.amber : color }
+
     var symbol: String {
         switch self {
         case .ok: return "checkmark.circle.fill"
@@ -65,6 +67,13 @@ extension Severity {
         case .bad: return "xmark.octagon.fill"
         }
     }
+}
+
+extension AudioSnapshot.CallState {
+    /// Amber for a call, which ends by itself. Red is kept for a headset that is stuck.
+    var color: Color { (self == .stuck ? Severity.bad : .warn).color }
+    /// The same for words.
+    var ink: Color { (self == .stuck ? Severity.bad : .warn).ink }
 }
 
 extension DeviceRef {
@@ -86,21 +95,21 @@ private func wearable(_ name: String) -> String? {
     return ["bose", "head", "wh-", "beats"].contains(where: n.contains) ? "headphones" : nil
 }
 
-/// The rounded picture of a device: lit in the app's colours while in use, red in call mode.
+/// The rounded picture of a device: lit in the app's colours while in use, amber in a call, red when stuck.
 struct DeviceTile: View {
     let symbol: String
     var inUse = false
-    var callMode = false
+    var call: AudioSnapshot.CallState?
     var here = true
     var side: CGFloat
 
     var body: some View {
         RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
-            .fill(callMode ? AnyShapeStyle(Color.red) : inUse ? AnyShapeStyle(Theme.brand) : AnyShapeStyle(Theme.well))
+            .fill(call.map { AnyShapeStyle($0.color) } ?? (inUse ? AnyShapeStyle(Theme.brand) : AnyShapeStyle(Theme.well)))
             .frame(width: side, height: side)
             .overlay {
                 Image(systemName: symbol).font(.system(size: side * 0.46, weight: .semibold))
-                    .foregroundStyle(inUse || callMode ? AnyShapeStyle(Color.white) : here ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(inUse || call != nil ? AnyShapeStyle(Color.white) : here ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
             }
     }
 }
@@ -119,21 +128,20 @@ extension DeviceInfo {
     }
 }
 
-/// A small coloured pill showing a device's audio format, red in call mode.
+/// A small coloured pill showing a device's audio format, coloured in call mode.
 struct FormatBadge: View {
     let device: DeviceInfo
-    /// Whether an app is using the device right now. A Bluetooth mic always
-    /// reports call quality, but only drags the headset into call mode when used.
-    var inUse = false
+    /// A Bluetooth mic always reports call quality, but only drags the headset
+    /// into call mode when used.
+    var call: AudioSnapshot.CallState?
 
     private var look: (text: String, color: Color, help: String) {
-        if device.isInCallMode {
-            return ("CALL MODE · \(device.formatLabel)", .red, "Call mode: low quality both ways while its mic is open")
+        if let call {
+            return (["Call mode", device.rateLabel].compactMap { $0 }.joined(separator: " · "), call.ink,
+                    call == .stuck ? "Mono, though nothing records from its mic" : "Mono both ways while its mic is in use")
         }
         if device.direction == .input, device.transport.isBluetooth {
-            return inUse
-                ? ("CALL MODE · \(device.formatLabel)", .red, "Recording from this mic forces call mode")
-                : ("headset mic · call quality", .orange, "Using this mic puts its headset in call mode")
+            return ("Call quality", Theme.amber, "Using this mic puts its headset in call mode")
         }
         return (device.formatLabel, .secondary, "\(device.transport.label), \(device.formatLabel)")
     }
@@ -141,7 +149,7 @@ struct FormatBadge: View {
     var body: some View {
         let l = look
         Text(l.text)
-            .font(.system(size: 9.5.pt, weight: .medium).monospacedDigit())
+            .font(.system(size: 10.5.pt, weight: .medium).monospacedDigit())
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 5.pt)
@@ -157,6 +165,12 @@ struct FormatBadge: View {
 struct FindingRow: View {
     let finding: Finding
     let compact: Bool
+    /// The headline above already says the title, so this starts at the cause.
+    var named = false
+    /// The first of several: its fix is the filled one, so two never compete.
+    var leads = true
+    /// What came of the last press here.
+    var said: String?
     let perform: (FixAction) -> Void
     @State private var hover = false
 
@@ -173,21 +187,24 @@ struct FindingRow: View {
                     .frame(width: 16.pt)
             }
             VStack(alignment: .leading, spacing: 3.pt) {
-                Text(finding.title).font(Theme.title(12))
-                    .fixedSize(horizontal: false, vertical: true)
+                if !named {
+                    Text(finding.title).font(Theme.title(12))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text(finding.detail)
-                    .font(.system(size: 11.pt))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: named ? 12.pt : 11.pt))
+                    .foregroundStyle(named ? .primary : .secondary)
                     .lineLimit(compact ? 4 : nil)
                     .fixedSize(horizontal: false, vertical: true)
                 if !finding.actions.isEmpty {
                     FlowLayout(spacing: 6.pt, lineSpacing: 4) {
                         ForEach(Array(finding.actions.enumerated()), id: \.offset) { i, action in
-                            ActionButton(action: action, primary: i == 0) { perform(action) }
+                            ActionButton(action: action, primary: leads && i == 0) { perform(action) }
                         }
                     }
                     .padding(.top, 3.pt)
                 }
+                if let said { Text(said).font(Theme.small).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 0)
         }
@@ -198,7 +215,47 @@ struct FindingRow: View {
     }
 }
 
-/// A fix button: the first action of a finding is filled, the rest are quiet.
+/// The findings as rows, in one card. What a press came to is said under the button that was pressed.
+struct FindingCard: View {
+    @ObservedObject var model: DoctorModel
+    let findings: [Finding]
+    let compact: Bool
+    /// How many more there are, and where they are.
+    var more: (count: Int, open: () -> Void)?
+
+    var body: some View {
+        if !findings.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.m) {
+                ForEach(findings) { f in
+                    FindingRow(finding: f, compact: compact, named: Diagnosis.isNamed(f, in: model.findings), leads: f.id == findings.first?.id,
+                               said: model.toastFrom == f.id ? model.toast : nil) { model.perform($0, from: f.id) }
+                }
+                if let more, more.count > 0 {
+                    Button("+\(more.count) more in Doctor", action: more.open).buttonStyle(.link).font(Theme.small)
+                }
+            }
+            .card(padding: compact ? Theme.m : Theme.l)
+            .transition(.opacity)
+        }
+    }
+}
+
+/// What a press came to, for one that was made on no finding or on one that has gone.
+struct ToastLine: View {
+    @ObservedObject var model: DoctorModel
+    let findings: [Finding]
+
+    var body: some View {
+        if let toast = model.toast, !findings.contains(where: { $0.id == model.toastFrom }) {
+            Label(toast, systemImage: "info.circle")
+                .font(Theme.small).foregroundStyle(.secondary)
+                .padding(.horizontal, Theme.xs)
+                .transition(.opacity)
+        }
+    }
+}
+
+/// A fix button: the first action of the first finding is filled, the rest are quiet.
 struct ActionButton: View {
     let action: FixAction
     let primary: Bool
@@ -207,7 +264,10 @@ struct ActionButton: View {
 
     var body: some View {
         Button(action: run) {
-            Text(action.label)
+            HStack(spacing: 4.pt) {
+                Image(systemName: action.symbol)
+                Text(action.label).lineLimit(1)
+            }
                 .font(.system(size: 10.5.pt, weight: .semibold))
                 .padding(.horizontal, 9.pt).padding(.vertical, 3.5.pt)
                 .background(Capsule().fill(primary ? Color.accentColor.opacity(hover ? 1 : 0.88)

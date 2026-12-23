@@ -1,20 +1,25 @@
 import AppKit
 import ClaudeMacKit
+import Foundation
 
 // audio-doctor entry point.
 //
-//   --self-test   run the policy assertions, exit 0 on pass, 1 on failure
-//   --dump        print what CoreAudio reports right now, then exit
-//   --levels-probe [s]  run the Levels meters for s seconds and print readings
-//   --probe-cost <state> [s]  what the app costs in one state (CostProbe.swift)
-//   --rehearse <dir> "steps"  use the real window by keys and clicks, out of sight (KitRehearsal)
-//   --render-icon <dir>  write the app icon as an .iconset (build.sh turns it into .icns)
-//   (default)     start the menu-bar app
+// With no flags it starts the menu-bar app. Flags.swift lists the rest, and `--help` prints them.
 //
 // Manual NSApplication bootstrap rather than @main, matching sys-monitor: the
 // .app's Info.plist (from build.sh) carries LSUIElement so there is no Dock icon.
 
 let args = CommandLine.arguments
+
+switch Flags.read(Array(args.dropFirst())) {
+case .go: break
+case .help:
+    print(Flags.usage)
+    exit(0)
+case .wrong(let what):
+    FileHandle.standardError.write(Data("audio-doctor: \(what)\n\n\(Flags.usage)\n".utf8))
+    exit(64)
+}
 
 if args.contains("--self-test") {
     exit(SelfTest.run() ? 0 : 1)
@@ -60,6 +65,7 @@ MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.accessory)
+    // macOS brings a program started from a shell to the front, where it takes the keyboard. A picture run must not.
+    app.setActivationPolicy(args.contains("--capture") ? .prohibited : .accessory)
     withExtendedLifetime(delegate) { app.run() }
 }

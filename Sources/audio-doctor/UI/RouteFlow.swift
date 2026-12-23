@@ -5,7 +5,7 @@ import SwiftUI
 /// The lines between the boxes of the route, with sound moving along them.
 ///
 /// Sound going into an app is teal, sound coming out is indigo, and a route in
-/// call mode is red and slow. Core Animation moves the drops, so the app does
+/// call mode is slow and amber, or red when the headset is stuck there. Core Animation moves the drops, so the app does
 /// nothing between one change of route and the next, and nothing at all while
 /// its window is covered or closed.
 struct RouteFlow: NSViewRepresentable {
@@ -82,7 +82,7 @@ final class RouteFlowView: SettingsKit.BannerView {
     }
 
     private func tint(_ e: GraphEdge) -> NSColor {
-        e.kind == .call ? .systemRed : e.from.x < bounds.midX - 1 ? NSColor(Theme.teal) : NSColor(Theme.indigo)
+        e.kind == .stuck ? .systemRed : e.kind == .call ? .systemOrange : e.from.x < bounds.midX - 1 ? NSColor(Theme.teal) : NSColor(Theme.indigo)
     }
 
     override func place() {
@@ -126,7 +126,7 @@ final class RouteFlowView: SettingsKit.BannerView {
                 loop(drift, on: l.stroke)
                 continue
             }
-            let seconds = Double(max(l.edge.length, 14)) / (l.edge.kind == .call ? 14 : 30)
+            let seconds = Double(max(l.edge.length, 14)) / (l.edge.kind == .active ? 30 : 14)
             for (i, drop) in l.drops.enumerated() {
                 let along = CAKeyframeAnimation(keyPath: "position"), fade = CAKeyframeAnimation(keyPath: "opacity")
                 along.path = path(l.edge)
