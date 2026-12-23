@@ -86,7 +86,15 @@ struct DoctorView: View {
         switch id {
         case "priority": scroll { PriorityTab(model: model) }
         case "devices": scroll { DevicesTab(model: model) }
-        case "activity": scroll { ActivityTab(model: model) }
+        case "activity":
+            // The picture stays while its events scroll. A window too short for both scrolls as a whole.
+            GeometryReader { g in
+                ScrollView {
+                    ActivityTab(model: model).padding(.horizontal, 20.pt).padding(.bottom, Theme.l).padding(.top, Theme.s)
+                        .frame(height: max(g.size.height, ActivityTab.least(model.history)), alignment: .top)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
         case "healing": HealingPage(model: model)
         case "general": GeneralPage(model: model)
         case "look": LookPage(model: model)
@@ -803,9 +811,23 @@ struct DeviceRow: View {
 
 // MARK: Activity
 
+/// Which kinds of event are shown. None picked means all of them, so one press on a
+/// kind leaves it alone on the screen, and more presses add others.
+struct EventFilter: Equatable {
+    private(set) var only: Set<LogEntry.Kind> = []
+
+    var isAll: Bool { only.isEmpty }
+    func shows(_ k: LogEntry.Kind) -> Bool { only.isEmpty || only.contains(k) }
+    mutating func press(_ k: LogEntry.Kind) { only.formSymmetricDifference([k]) }
+    mutating func hide(_ k: LogEntry.Kind) {
+        only = (only.isEmpty ? Set(LogEntry.Kind.allCases) : only).subtracting([k])
+    }
+    mutating func showAll() { only = [] }
+}
+
 struct ActivityTab: View {
     @ObservedObject var model: DoctorModel
-    @State private var shown = Set(LogEntry.Kind.allCases)
+    @State private var filter = EventFilter()
     /// The event under the pointer, which the timeline marks.
     @State private var pointed: UUID?
     /// The moment under the pointer on the timeline, which the events answer.
@@ -813,8 +835,9 @@ struct ActivityTab: View {
     private let posed: CGFloat?
 
     /// `pointer` and `row` are for a picture: a place on the timeline, or an event, with the pointer on it.
-    init(model: DoctorModel, pointer: CGFloat? = nil, row: Int? = nil) {
+    init(model: DoctorModel, pointer: CGFloat? = nil, row: Int? = nil, filter: EventFilter = EventFilter()) {
         self.model = model
+        _filter = State(initialValue: filter)
         posed = pointer
         if let row, model.log.indices.contains(row) { _pointed = State(initialValue: model.log[row].id) }
     }
@@ -825,37 +848,53 @@ struct ActivityTab: View {
         return f
     }()
 
+    /// The least height that leaves room for a few events under the picture.
+    static func least(_ history: [HistorySample]) -> CGFloat {
+        let apps = Set(history.flatMap { $0.playing + $0.recording }).count
+        return (390 + 24 * min(apps, 6)).pt
+    }
+
     var body: some View {
+        // One list for the dots, the rows and the copy, so none of them shows what another hides.
+        let entries = model.log.filter { filter.shows($0.kind) }
         VStack(alignment: .leading, spacing: 12.pt) {
             Card(title: "Last 10 minutes", trailing: AnyView(
-                Text("a dot is an event below").font(.system(size: 10.pt)).foregroundStyle(.tertiary))) {
-                ActivityTimeline(history: model.history, events: model.log, minutes: 10,
-                                 mark: pointed.flatMap { id in model.log.first { $0.id == id }?.at }, pointer: posed) { scrub = $0 }
+                Text("a dot is an event below").font(Theme.small).foregroundStyle(Theme.quiet))) {
+                ActivityTimeline(history: model.history, events: entries, minutes: 10,
+                                 mark: pointed.flatMap { id in entries.first { $0.id == id }?.at }, pointer: posed) { scrub = $0 }
             }
             Card(title: "Events", trailing: AnyView(HStack(spacing: 6.pt) {
-                Button(copied == "log" ? "Copied" : "Copy log") { copy(model.log.map(line).joined(separator: "\n"), "log") }
-                    .controlSize(.small)
-                Button(copied == "diag" ? "Copied" : "Copy diagnosis") { copy(model.diagnosisReport(), "diag") }
-                    .controlSize(.small)
-                    .hint("Copy devices, findings and the log as text")
+                if !filter.isAll { copyButton("Copy shown") { entries.map(line).joined(separator: "\n") } }
+                copyButton("Copy all") { model.log.map(line).joined(separator: "\n") }
+                copyButton("Copy diagnosis", help: "Devices, findings and the log as text") { model.diagnosisReport() }
             })) {
-                HStack(spacing: 4.pt) {
-                    Text("Kept in memory for this session. The full history is in").font(.system(size: 10.pt)).foregroundStyle(.tertiary)
-                    Button(DoctorModel.logURL.lastPathComponent) { NSWorkspace.shared.activateFileViewerSelecting([DoctorModel.logURL]) }
-                        .buttonStyle(.link).font(.system(size: 10.pt))
-                        .hint("Show \(DoctorModel.logURL.lastPathComponent) in Finder")
-                }
                 FlowLayout {
+                    allChip
                     ForEach(LogEntry.Kind.allCases, id: \.self) { k in
                         filterChip(k)
                     }
                 }
-                let entries = model.log.filter { shown.contains($0.kind) }
                 if entries.isEmpty {
-                    Label(shown.isEmpty ? "Every kind is switched off" : "Nothing yet", systemImage: "waveform.path.ecg")
-                        .font(.system(size: 11.pt)).foregroundStyle(.tertiary)
+                    Label(filter.isAll ? "Nothing yet" : "None of this kind", systemImage: "waveform.path.ecg")
+                        .font(.system(size: 11.pt)).foregroundStyle(Theme.quiet)
                         .frame(maxWidth: .infinity, minHeight: 60.pt)
+                } else {
+                    rows(entries)
                 }
+                HStack(spacing: 4.pt) {
+                    Text("This session only. The full history is in").font(Theme.small).foregroundStyle(Theme.quiet)
+                    Button(DoctorModel.logURL.lastPathComponent) { NSWorkspace.shared.activateFileViewerSelecting([DoctorModel.logURL]) }
+                        .buttonStyle(.link).font(Theme.small)
+                        .hint("Show \(DoctorModel.logURL.lastPathComponent) in Finder")
+                }
+            }
+        }
+    }
+
+    /// The events, which scroll by themselves. A moment picked on the timeline brings its events into view.
+    private func rows(_ entries: [LogEntry]) -> some View {
+        ScrollViewReader { list in
+            ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1.pt) {
                     ForEach(entries) { e in
                         EventRow(entry: e, stamp: stamp(e.at), lit: pointed == e.id || near(e)) { inside in
@@ -864,7 +903,13 @@ struct ActivityTab: View {
                         .transition(Motion.still ? .opacity : .move(edge: .top).combined(with: .opacity))
                     }
                 }
+                .padding(.horizontal, 6.pt)
                 .animation(Motion.move, value: entries.map(\.id))
+            }
+            .padding(.horizontal, -6.pt)
+            .scrollBounceBehavior(.basedOnSize)
+            .onChange(of: entries.first(where: near)?.id) { _, id in
+                if let id { withAnimation(Motion.fast) { list.scrollTo(id) } }
             }
         }
     }
@@ -872,27 +917,34 @@ struct ActivityTab: View {
     /// Within fifteen seconds of the moment picked on the timeline.
     private func near(_ e: LogEntry) -> Bool { scrub.map { abs($0.timeIntervalSince(e.at)) < 15 } ?? false }
 
+    private var allChip: some View {
+        chip("All", "line.3.horizontal.decrease", count: model.log.count, on: filter.isAll, tint: .accentColor) { filter.showAll() }
+            .hint("Every kind of event")
+    }
+
     private func filterChip(_ k: LogEntry.Kind) -> some View {
-        let on = shown.contains(k)
-        let count = model.log.filter { $0.kind == k }.count
-        return Button {
-            if on { shown.remove(k) } else { shown.insert(k) }
-        } label: {
+        let count = model.log.filter { $0.kind == k }.count, on = !filter.isAll && filter.shows(k)
+        return chip(k.label, k.symbol, count: count, on: on, tint: k.color) { filter.press(k) }
+            .contextMenu { Button("Hide \(k.label)") { filter.hide(k) } }
+            .hint(on ? "Leave out" : filter.isAll ? "Show only these" : "Show these too")
+    }
+
+    private func chip(_ title: String, _ symbol: String, count: Int, on: Bool, tint: Color, press: @escaping () -> Void) -> some View {
+        Button(action: press) {
             HStack(spacing: 4.pt) {
-                Image(systemName: k.symbol).font(.system(size: 8.5.pt))
-                Text(k.label)
-                Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+                Image(systemName: symbol).font(.system(size: 9.pt)).foregroundStyle(on || count > 0 ? tint : Theme.quiet)
+                Text(title)
+                Text("\(count)").monospacedDigit().foregroundStyle(Theme.quiet)
             }
-            .font(.system(size: 10.pt, weight: .medium))
+            .font(.system(size: 10.5.pt, weight: .medium))
             .padding(.horizontal, 7.pt).padding(.vertical, 3.pt)
-            .background(Capsule().fill(on && count > 0 ? k.color.opacity(0.18) : Color.secondary.opacity(0.06)))
-            .overlay(Capsule().strokeBorder(on ? k.color.opacity(count > 0 ? 0.5 : 0.2) : Color.secondary.opacity(0.15)))
-            .foregroundStyle(on ? Color.primary : Color.secondary)
-            .opacity(count == 0 ? 0.55 : 1)
+            .background(Capsule().fill(on ? tint.opacity(0.2) : Color.secondary.opacity(0.08)))
+            .overlay(Capsule().strokeBorder(on ? tint.opacity(0.6) : .clear))
+            .foregroundStyle(on || count > 0 ? Color.primary : Theme.quiet)
             .animation(Motion.fast, value: on)
         }
         .buttonStyle(PressStyle())
-        .hint(on ? "Hide \(k.label.lowercased())" : "Show \(k.label.lowercased())")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// Time only for today, with the date for anything older.
@@ -907,6 +959,12 @@ struct ActivityTab: View {
     }()
 
     private func line(_ e: LogEntry) -> String { "\(stamp(e.at))  [\(e.kind.label)] \(e.text)" }
+
+    private func copyButton(_ title: String, help: String? = nil, _ text: @escaping () -> String) -> some View {
+        ChipButton(title: copied == title ? "Copied" : title, symbol: copied == title ? "checkmark" : "doc.on.doc", tint: .primary, help: help) {
+            copy(text(), title)
+        }
+    }
 
     private func copy(_ text: String, _ which: String) {
         NSPasteboard.general.clearContents()
@@ -927,7 +985,7 @@ private struct EventRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8.pt) {
-            Text(stamp).font(.system(size: 10.5.pt, design: .monospaced)).foregroundStyle(lit ? .secondary : .tertiary)
+            Text(stamp).font(.system(size: 10.5.pt, design: .monospaced)).foregroundStyle(lit ? .primary : Theme.quiet)
             Image(systemName: entry.kind.symbol)
                 .font(.system(size: entry.kind == .info ? 5.pt : 9.5.pt, weight: .semibold))
                 .foregroundStyle(entry.kind.color).frame(width: 14.pt)

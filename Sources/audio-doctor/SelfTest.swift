@@ -360,6 +360,15 @@ enum SelfTest {
         check(Healer.standing(boseMic, devices: [boseMic, mbpMic], current: mbpMic, settings: s, override: nil, activeOutput: boseOut, healing: true) == nil,
               "a mic that is lower on the list anyway was not skipped for stereo")
 
+        // Events: one filter for the rows, the dots and the copy
+        var filter = EventFilter()
+        filter.press(.warning)
+        check(LogEntry.Kind.allCases.filter(filter.shows) == [.warning], "one press leaves one kind")
+        filter.press(.warning)
+        check(filter.isAll, "the same press again brings all of them back")
+        filter.hide(.info)
+        check(!filter.shows(.info) && filter.shows(.warning), "one kind can be hidden by itself")
+
         // The command line
         check(Flags.read(["--help"]) == .help && Flags.read(["--bogus"]) == .wrong("unknown: --bogus"), "help and an unknown flag never start the app")
         check(Flags.read(["--capture"]) == .wrong("--capture needs <dir>") && Flags.read(["--rehearse", "/tmp"]) == .wrong("--rehearse needs <steps>"),

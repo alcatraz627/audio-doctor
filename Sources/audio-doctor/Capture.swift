@@ -124,6 +124,7 @@ enum Capture {
             ({ model.poseForCapture(.stuck) }, scene("stuckcall", music)),
             ({ model.poseForCapture(.unread) }, scene("unread", noOutput)),
             ({ model.poseForCapture(.call); own.poseForCapture(.call) }, scene("call", sound) + [
+                ("call-activity-filtered", tab(ActivityTab(model: model, filter: { var f = EventFilter(); f.press(.warning); return f }())), 680.pt),
                 ("call-window-activity", AnyView(Later { DoctorView(model: model, tester: tester, fixed: "activity") }.frame(width: 680.pt, height: 640.pt)), 680.pt),
                 ("call-window-overview", AnyView(Later { DoctorView(model: model, tester: tester, fixed: "overview") }.frame(width: 680.pt, height: 640.pt)), 680.pt),
                 ("own-menu", AnyView(Later { MenuView(model: own, tester: tester, levels: sound, openDoctor: {}) }.padding(1)), nil),
