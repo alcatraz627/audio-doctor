@@ -1,4 +1,5 @@
 import AppKit
+import ClaudeMacKit
 import SwiftUI
 
 /// `audio-doctor --probe-cost <state> [seconds]`: what the app costs in one state.
@@ -45,7 +46,7 @@ enum CostProbe {
         func show<V: View>(_ view: V, size: NSSize?) {
             let host = NSHostingController(rootView: Scaled { view })
             if size == nil { host.sizingOptions = [.preferredContentSize] }
-            let w: NSWindow = size == nil ? AnchoredPanel(interactive: false)
+            let w: NSWindow = size == nil ? HangingPanel(interactive: false)
                 : NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.ignoresMouseEvents = true

@@ -3,52 +3,6 @@ import ClaudeMacKit
 import Combine
 import SwiftUI
 
-/// A borderless panel that hangs from the menu bar.
-///
-/// It may take key (so controls inside work) without activating the app.
-/// Its top edge is fixed once placed, so when SwiftUI grows or shrinks the
-/// content it extends downward instead of drifting up off the menu bar.
-final class AnchoredPanel: NSPanel {
-    var onCancel: (() -> Void)?
-    var keepsTopEdge = false
-    private let interactive: Bool
-
-    init(interactive: Bool) {
-        self.interactive = interactive
-        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        level = .statusBar
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        isReleasedWhenClosed = false
-        hidesOnDeactivate = false
-        collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
-        ignoresMouseEvents = !interactive
-    }
-
-    override var canBecomeKey: Bool { interactive }
-    override var canBecomeMain: Bool { false }
-    override func cancelOperation(_ sender: Any?) { onCancel?() }
-
-    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
-        var r = frameRect
-        if keepsTopEdge, frame.height > 0, r.height != frame.height { r.origin.y = frame.maxY - r.height }
-        super.setFrame(r, display: flag)
-    }
-
-    /// Place the panel just below `button`, centred on it but kept on screen.
-    func anchor(below button: NSStatusBarButton) {
-        guard let bw = button.window, let screen = bw.screen ?? NSScreen.main else { return }
-        let b = bw.convertToScreen(button.convert(button.bounds, to: nil))
-        let size = contentView?.fittingSize ?? frame.size
-        let vis = screen.visibleFrame
-        let x = min(max(b.midX - size.width / 2, vis.minX + 6), vis.maxX - size.width - 6)
-        keepsTopEdge = false
-        setFrame(NSRect(x: x, y: b.minY - size.height - 5, width: size.width, height: size.height), display: true)
-        keepsTopEdge = true
-    }
-}
-
 /// Owns the menu-bar icon and its two surfaces: the hover card and the
 /// click panel. Hovering shows the card after a short delay; clicking
 /// opens the panel (and hides the card).
@@ -61,8 +15,8 @@ final class StatusController: NSObject {
     private let openDoctor: () -> Void
     private let openSettings: () -> Void
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let menuPanel = AnchoredPanel(interactive: true)
-    private let hoverPanel = AnchoredPanel(interactive: false)
+    private let menuPanel = HangingPanel(interactive: true)
+    private let hoverPanel = HangingPanel(interactive: false)
     private lazy var outside = OutsideClick(icon: statusItem) { [weak self] in
         MainActor.assumeIsolated { self?.closeMenu() }
     }
@@ -134,7 +88,7 @@ final class StatusController: NSObject {
         model.refresh()
         // A fresh host each time, so the card's animations only run while it's on screen.
         hoverPanel.contentView = NSHostingView(rootView: Scaled { [model] in HoverCard(model: model) })
-        hoverPanel.anchor(below: button)
+        hoverPanel.hang(below: button)
         hoverPanel.alphaValue = 0
         hoverPanel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { $0.duration = 0.15; hoverPanel.animator().alphaValue = 1 }
@@ -171,11 +125,11 @@ final class StatusController: NSObject {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke))
         .background(SettingsKit.FirstFocus().frame(width: 0, height: 0).accessibilityHidden(true))
         // The window follows the controller's preferred size, so the panel grows
-        // and shrinks with its content (downward, thanks to keepsTopEdge).
+        // and shrinks with its content (downward: its top edge stays put).
         let host = NSHostingController(rootView: view)
         host.sizingOptions = [.preferredContentSize]
         menuPanel.contentViewController = host
-        menuPanel.anchor(below: button)
+        menuPanel.hang(below: button)
         menuPanel.makeKeyAndOrderFront(nil)
         button.highlight(true)
         outside.start()
