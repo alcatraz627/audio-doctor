@@ -45,7 +45,7 @@ struct LevelsCard: View {
             }
             Grid(alignment: .leading, horizontalSpacing: Theme.s, verticalSpacing: 7.pt) {
                 if f.output == .unavailable || f.output == .blocked {
-                    GridRow {
+                    GridRow(alignment: f.output == .blocked ? .top : .center) {
                         Text("Out").font(Theme.mono).foregroundStyle(.secondary)
                         noOutput(f.output)
                     }
@@ -106,13 +106,16 @@ struct LevelsCard: View {
     }
 
     /// In place of the two output meters, which would show silence nobody measured.
-    private func noOutput(_ state: LevelMonitor.OutputState) -> some View {
-        HStack(spacing: Theme.s) {
-            Text(state == .blocked ? "No reading" : "Level unavailable").font(Theme.small).lineLimit(1)
-            Spacer(minLength: 0)
-            if state == .blocked {
+    @ViewBuilder private func noOutput(_ state: LevelMonitor.OutputState) -> some View {
+        if state == .blocked {
+            VStack(alignment: .leading, spacing: 5.pt) {
+                Text("No reading").font(Theme.small)
                 ActionButton(action: .openLink(.audioCapturePrivacy), primary: false) { SystemLink.audioCapturePrivacy.open() }
-            } else {
+            }
+        } else {
+            HStack(spacing: Theme.s) {
+                Text("Level unavailable").font(Theme.small).lineLimit(1)
+                Spacer(minLength: 0)
                 ChipButton(title: "Retry", symbol: "arrow.clockwise", tint: .primary) { levels.retryOutput() }
             }
         }

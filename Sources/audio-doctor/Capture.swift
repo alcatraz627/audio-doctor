@@ -93,6 +93,9 @@ enum Capture {
         var failed = LevelMonitor.Reading()
         failed.outputFailed = true
         let noOutput = LevelMonitor(model: model, fixed: failed)
+        var held = LevelMonitor.Reading()
+        (held.outputRunning, held.outputBlocked) = (true, true)
+        let blocked = LevelMonitor(model: model, fixed: held)
         func menu(_ levels: LevelMonitor) -> AnyView {
             AnyView(MenuView(model: model, tester: tester, levels: levels, openDoctor: {}).padding(1))
         }
@@ -119,7 +122,7 @@ enum Capture {
                         hover: hover).frame(height: OrderList.rowH)
         }
         return [
-            ({ tester.poseForCapture(); model.poseForCapture(.music) }, scene("music", music)),
+            ({ tester.poseForCapture(); model.poseForCapture(.music) }, scene("music", music) + [("music-menu-blocked", menu(blocked), nil)]),
             ({ model.poseForCapture(.empty) }, scene("empty", silent)),
             ({ model.poseForCapture(.stuck) }, scene("stuckcall", music)),
             ({ model.poseForCapture(.unread) }, scene("unread", noOutput)),
