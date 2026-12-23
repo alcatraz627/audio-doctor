@@ -2,7 +2,7 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
-## Unreleased
+## 0.4.0 (2026-12-23)
 
 ### Added
 - Search in Settings: ⌘F, then the arrows or Return. The setting found is lit.
