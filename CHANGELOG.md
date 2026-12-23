@@ -2,6 +2,12 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
+## Unreleased
+
+### Fixed
+- macOS asks once about system audio, the microphone and Bluetooth, and not again after each update.
+- Opening the app a second time shows its window. Before, a second copy ran beside the first.
+
 ## 0.3.2 (2026-12-23)
 
 ### Fixed

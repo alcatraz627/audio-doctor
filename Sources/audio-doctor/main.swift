@@ -1,4 +1,5 @@
 import AppKit
+import ClaudeMacKit
 
 // audio-doctor entry point.
 //
@@ -42,6 +43,14 @@ if let i = args.firstIndex(of: "--probe-cost"), i + 1 < args.count {
 
 if args.contains("--dump") {
     MainActor.assumeIsolated { Dump.run() }
+    exit(0)
+}
+
+// Two copies would each move the sound back to their own choice of device.
+// `--observe` only watches, so it may run beside the real one.
+if !args.contains("--observe"),
+   !SingleInstance.claim(in: URL.applicationSupportDirectory.appendingPathComponent("Audio Doctor")) {
+    print("Audio Doctor is already running; showing its window.")
     exit(0)
 }
 

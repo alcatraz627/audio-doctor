@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                   openDoctor: { [weak self] in self?.showDoctor() })
         LookStore.shared.look.apply()
         AppMenu.install(appName: "Audio Doctor", settings: (self, #selector(showSettings)))
+        SingleInstance.whenAsked { [weak self] in self?.showDoctor() }
         model.start()
         widget = DesktopWidget(model: model)
 
