@@ -2,7 +2,7 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
-## Unreleased
+## 0.4.1 (2026-12-23)
 
 ### Changed
 - The header names the one thing there is to know, such as "Mic pinned to Yeti", in place of "1 issue" or "Working, see notes".
