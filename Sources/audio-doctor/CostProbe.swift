@@ -35,7 +35,7 @@ enum CostProbe {
 
     static func run(state: String, seconds: Double) {
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.prohibited)   // never the front app: started from a shell, any other kind takes the keyboard
         _ = LookStore.shared   // reads the text size
         let model = DoctorModel(observeOnly: true), tester = AudioTester()
         let levels = LevelMonitor(model: model)

@@ -65,6 +65,7 @@ MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.accessory)
+    // macOS brings a program started from a shell to the front, where it takes the keyboard. A picture run must not.
+    app.setActivationPolicy(args.contains("--capture") ? .prohibited : .accessory)
     withExtendedLifetime(delegate) { app.run() }
 }

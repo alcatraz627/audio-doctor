@@ -43,6 +43,8 @@ python3 ~/.claude/scripts/suites/suites.py changed   # core, and what your files
    draws a made-up call, an empty desk and everything the pointer can light (`lit-*`);
    `--probe-cost <state> 5 --solid --desk` puts a real window up without taking the keyboard.
 4. After any change that moves or redraws, compare with the baseline below.
+5. `--capture`, `--rehearse` and `--probe-cost` run as `.prohibited`, so they never come to the front and
+   take the owner's keyboard. A new mode that draws does the same.
 
 ## Measured baseline
 
