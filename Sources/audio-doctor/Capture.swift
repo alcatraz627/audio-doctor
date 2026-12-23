@@ -64,7 +64,9 @@ enum Capture {
 
         let phases: [(setup: () -> Void, items: [Item])] = [
             ({}, live),
-            ({}, checking),
+            ({ DoctorView.search.query = "headset"; DoctorView.search.step(1) }, [
+                ("window-search", AnyView(DoctorView(model: model, tester: tester, fixed: "healing").frame(width: 680.pt, height: 640.pt)), 680.pt)]),
+            ({ DoctorView.search.clear() }, checking),
             ({ model.poseForCapture(slowRead: true, readStuck: false) }, slow),
             ({ model.poseForCapture(slowRead: true, readStuck: true) }, stuck),
             ({ model.poseForCapture(slowRead: false, readStuck: false) }, reconnect),

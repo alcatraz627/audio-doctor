@@ -25,7 +25,7 @@ final class LookStore: ObservableObject {
 /// How much larger or smaller everything is drawn. `12.pt` is 12 points at medium.
 enum TextSize {
     static var factor: CGFloat = 1
-    static func of(_ s: SettingsKit.Size) -> CGFloat { s == .small ? 0.9 : s == .large ? 1.2 : 1 }
+    static func of(_ s: SettingsKit.Size) -> CGFloat { s.text() }
 }
 extension Int { var pt: CGFloat { CGFloat(self) * TextSize.factor } }
 extension Double { var pt: CGFloat { CGFloat(self) * TextSize.factor } }
@@ -91,21 +91,21 @@ struct HealingPage: View {
             Card {
                 VStack(alignment: .leading, spacing: 10.pt) {
                     SettingToggle("Auto-heal", "Keep output and mic on the first connected device in your lists.",
-                                  "cross.case", $model.settings.enabled).disabled(model.observeOnly)
+                                  "cross.case", $model.settings.enabled).disabled(model.observeOnly).setting("heal")
                     if model.observeOnly {
                         Text("Launched with --observe, so nothing is changed this session.")
                             .font(Theme.small).foregroundStyle(.orange)
                     }
                     SettingToggle("Keep headsets in stereo",
                                   "While a Bluetooth headset plays, use a different mic so it never drops to call quality.",
-                                  "headphones", $model.settings.avoidCallMode)
+                                  "headphones", $model.settings.avoidCallMode).setting("stereo")
                     SettingToggle("Unstick call mode",
                                   "After a call ends, if the headset stays in call mode with nothing recording anywhere, reconnect it (up to twice an hour).",
-                                  "phone.down", $model.settings.autoRestoreStereo)
+                                  "phone.down", $model.settings.autoRestoreStereo).setting("call")
                     SettingToggle("Pin devices I pick in Control Center", "A device you choose yourself is kept until it disconnects.",
-                                  "pin", $model.settings.respectManualSwitches)
+                                  "pin", $model.settings.respectManualSwitches).setting("pin")
                     SettingToggle("Alert sounds follow output", "Send system alert sounds to the same device as everything else.",
-                                  "bell", $model.settings.alertsFollowOutput)
+                                  "bell", $model.settings.alertsFollowOutput).setting("alerts")
                 }
             }
         }
@@ -121,7 +121,7 @@ struct GeneralPage: View {
             Card {
                 VStack(alignment: .leading, spacing: 10.pt) {
                     SettingToggle("Launch at login", "Start Audio Doctor when you log in.", "power",
-                                  Binding(get: { model.loginState != .off }, set: { model.setLaunchAtLogin($0) }))
+                                  Binding(get: { model.loginState != .off }, set: { model.setLaunchAtLogin($0) })).setting("login")
                     if model.loginState == .needsApproval {
                         HStack(spacing: 6.pt) {
                             Text("macOS needs you to allow it in Login Items.").font(Theme.small).foregroundStyle(.orange)
@@ -132,7 +132,7 @@ struct GeneralPage: View {
                         Text(err).font(Theme.small).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                     }
                     SettingToggle("Show in Dock and app switcher", "While a window is open. macOS shows the two together.", "dock.rectangle",
-                                  Binding(get: { inSwitcher }, set: { inSwitcher = $0; DockPresence.apply() }))
+                                  Binding(get: { inSwitcher }, set: { inSwitcher = $0; DockPresence.apply() })).setting("dock")
                 }
             }
             Card(title: "System") {
@@ -142,10 +142,11 @@ struct GeneralPage: View {
                     }
                 }
             }
+            .setting("system")
             HStack {
                 Spacer()
                 Button("Reset preferences", role: .destructive) { confirmReset = true }
-                    .controlSize(.small)
+                    .controlSize(.small).setting("reset")
                     .confirmationDialog("Reset Audio Doctor's preferences?", isPresented: $confirmReset) {
                         Button("Reset", role: .destructive) { model.settings = .defaults }
                     } message: {
@@ -168,8 +169,8 @@ struct LookPage: View {
         } content: {
             Card {
                 VStack(spacing: 10.pt) {
-                    row("Theme", "System follows the Mac.", "circle.lefthalf.filled") { SettingsKit.LookPicker($looks.look) }
-                    row("Text size", "The panel, the hover card and this window.", "textformat.size") { SettingsKit.SizePicker($looks.size) }
+                    row("Theme", "System follows the Mac.", "circle.lefthalf.filled") { SettingsKit.LookPicker($looks.look) }.setting("theme")
+                    row("Text size", "The panel, the hover card and this window.", "textformat.size") { SettingsKit.SizePicker($looks.size) }.setting("size")
                 }
             }
         }

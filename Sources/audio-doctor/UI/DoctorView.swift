@@ -44,6 +44,20 @@ struct DoctorView: View {
         .init("general", "General", "gearshape.fill", .gray),
         .init("look", "Look", "paintbrush.fill", .blue),
     ]
+    /// Every setting by name. The row with the same id is lit when the search is on it.
+    static let search = SettingsKit.Search([
+        .init("heal", "Auto-heal", page: "healing", words: "fix switch back keep device automatic"),
+        .init("stereo", "Keep headsets in stereo", page: "healing", words: "bluetooth airpods call quality mic"),
+        .init("call", "Unstick call mode", page: "healing", words: "bluetooth reconnect headset hfp"),
+        .init("pin", "Pin devices I pick in Control Center", page: "healing", words: "manual choose keep"),
+        .init("alerts", "Alert sounds follow output", page: "healing", words: "system beep"),
+        .init("login", "Launch at login", page: "general", words: "startup open start"),
+        .init("dock", "Show in Dock and app switcher", page: "general", words: "cmd tab icon"),
+        .init("system", "System", page: "general", words: "bluetooth sound privacy macos settings links"),
+        .init("reset", "Reset preferences", page: "general", words: "defaults restore clear"),
+        .init("theme", "Theme", page: "look", words: "dark light appearance"),
+        .init("size", "Text size", page: "look", words: "larger smaller zoom scale"),
+    ], pages: settings, kept: "settings.search")
 
     private var at: String { fixed ?? place.id }
     private var state: String {
@@ -55,9 +69,9 @@ struct DoctorView: View {
     var body: some View {
         VStack(spacing: 0) {
             SettingsKit.TopBar(Self.facts, state: state, tabs: Self.tabs, settings: Self.settings,
-                               place: fixed.map(Binding.constant) ?? $place.id, look: $looks.look, size: $looks.size,
+                               place: fixed.map(Binding.constant) ?? $place.id, look: $looks.look, size: $looks.size, search: Self.search,
                                icon: { LiveMark(model: model) }, back: { SoundRings(model: model) })
-            content(at).id(at).transition(.opacity)
+            content(at).id(at).transition(.opacity).finds(Self.search)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.14), value: at)

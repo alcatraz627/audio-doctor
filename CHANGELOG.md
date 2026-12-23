@@ -4,6 +4,10 @@ Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.pli
 
 ## Unreleased
 
+### Added
+- Search in Settings: ⌘F, then the arrows or Return. The setting found is lit.
+- Five text sizes in place of three, also with ⌘+, ⌘− and ⌘0.
+
 ### Fixed
 - macOS asks once about system audio, the microphone and Bluetooth, and not again after each update.
 - Opening the app a second time shows its window. Before, a second copy ran beside the first.
