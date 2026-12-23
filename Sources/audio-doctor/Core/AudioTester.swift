@@ -61,10 +61,21 @@ final class AudioTester: ObservableObject {
 
     var isBusy: Bool { mode != .idle }
 
+    /// False in a rehearsal, where a click must not record or play anything.
+    private let live: Bool
+
+    init(live: Bool = true) { self.live = live }
+
+    private func mayRun() -> Bool {
+        if !live { say("No sound in a rehearsal") }
+        return live
+    }
+
     // MARK: Output
 
     /// Play a short low chime in the left ear, then a high one in the right.
     func stereoCheck() {
+        guard mayRun() else { return }
         askStereo = false
         stereoFailed = false
         checkingStereo = true
@@ -82,6 +93,7 @@ final class AudioTester: ObservableObject {
     }
 
     func playTone(_ channel: Channel, then next: (@MainActor () -> Void)? = nil) {
+        guard mayRun() else { return }
         teardown()
         problem = nil
         let engine = AVAudioEngine()
@@ -161,6 +173,7 @@ final class AudioTester: ObservableObject {
     /// Check microphone permission first, asking once if it was never asked,
     /// so a refusal reads as "not allowed" and not as a dead mic.
     private func withMicAccess(_ request: MicRequest, _ run: @escaping @MainActor () -> Void) {
+        guard mayRun() else { return }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             run()

@@ -101,6 +101,28 @@ enum SelfTest {
         check(now.headline != drawn.headline, "another next device draws the widget again")
     }
 
+    static func rehearsalLeavesNothingBehind() {
+        MainActor.assumeIsolated {
+            let tester = AudioTester(live: false)
+            tester.echoTest()
+            tester.startMeter()
+            tester.stereoCheck()
+            check(tester.mode == .idle && tester.waitingForMic == nil && !tester.checkingStereo && tester.notice != nil, "a rehearsal records and plays nothing")
+            let domain = "audio-doctor-selftest", own = UserDefaults(suiteName: domain)!, typed = own.volatileDomain(forName: UserDefaults.argumentDomain)
+            defer { own.removePersistentDomain(forName: domain) }
+            own.set("login", forKey: "settings.search")
+            own.setVolatileDomain(["textSize": "largest"], forName: UserDefaults.argumentDomain)
+            let putBack = OwnChoices.hold(in: own, domain: domain)
+            own.set("headset", forKey: "settings.search")
+            own.set(true, forKey: DockPresence.switcherKey)
+            putBack()
+            own.setVolatileDomain(typed, forName: UserDefaults.argumentDomain)
+            check(own.object(forKey: "textSize") == nil, "a text size asked for on the command line is not saved")
+            check(own.string(forKey: "settings.search") == "login" && own.object(forKey: DockPresence.switcherKey) == nil,
+                  "a rehearsal puts back the search and the Dock choice")
+        }
+    }
+
     static func run() -> Bool {
         let s = DoctorSettings.defaults
         let now = Date()
@@ -407,6 +429,7 @@ enum SelfTest {
             aQuietRoomIsComparedAsMeasured()
             aWidgetButtonDoesWhatItSays()
         }
+        rehearsalLeavesNothingBehind()
 
         // Text size: a measurement written as a bare number would not follow it. Read
         // from the sources, so it runs only on a Mac that has them.

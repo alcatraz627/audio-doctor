@@ -13,6 +13,7 @@ enum Capture {
 
     static func run(into dir: URL, model: DoctorModel, tester: AudioTester) {
         Bluetooth.mayAsk = false
+        let putBack = OwnChoices.hold()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let tabs: [(String, DoctorView.Tab)] = DoctorView.Tab.allCases.map { ($0.rawValue.lowercased(), $0) }
         var live: [Item] = [
@@ -77,7 +78,11 @@ enum Capture {
             ({ tester.poseForCapture(mode: .playing, secondsLeft: 3) }, [testCard("test-playing")]),
             ({ tester.poseForCapture(notice: "Level test ended after 20 seconds") }, [testCard("test-notice")]),
         ]
-        runPhase(0, of: phases + posed(model: model, tester: tester), into: dir)
+        runPhase(0, of: phases + posed(model: model, tester: tester), into: dir) {
+            putBack()
+            print("captured to \(dir.path)")
+            NSApp.terminate(nil)
+        }
     }
 
     /// The same screens with a made-up desk behind them, and each thing the pointer can light, lit.
@@ -129,14 +134,10 @@ enum Capture {
         ]
     }
 
-    private static func runPhase(_ i: Int, of phases: [(setup: () -> Void, items: [Item])], into dir: URL) {
-        guard i < phases.count else {
-            print("captured to \(dir.path)")
-            NSApp.terminate(nil)
-            return
-        }
+    private static func runPhase(_ i: Int, of phases: [(setup: () -> Void, items: [Item])], into dir: URL, done: @escaping () -> Void) {
+        guard i < phases.count else { return done() }
         phases[i].setup()
-        render(phases[i].items, into: dir) { runPhase(i + 1, of: phases, into: dir) }
+        render(phases[i].items, into: dir) { runPhase(i + 1, of: phases, into: dir, done: done) }
     }
 
     private static func render(_ items: [Item], into dir: URL, done: @escaping () -> Void) {
