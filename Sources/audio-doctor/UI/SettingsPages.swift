@@ -143,16 +143,21 @@ struct GeneralPage: View {
                 }
             }
             .setting("system")
-            HStack {
-                Spacer()
-                Button("Reset preferences", role: .destructive) { confirmReset = true }
-                    .controlSize(.small).setting("reset")
+            Card(title: "Reset") {
+                HStack(spacing: Theme.m) {
+                    SettingLabel(title: "Reset preferences",
+                                 detail: "Your device lists, hidden devices and healing switches. Startup, Dock and look stay.",
+                                 symbol: "arrow.counterclockwise")
+                    Spacer()
+                    ChipButton(title: "Reset", symbol: "arrow.counterclockwise", tint: .red) { confirmReset = true }
                     .confirmationDialog("Reset Audio Doctor's preferences?", isPresented: $confirmReset) {
                         Button("Reset", role: .destructive) { model.settings = .defaults }
                     } message: {
-                        Text("Your device order, hidden devices and behaviour switches go back to the defaults.")
+                        Text("Your device lists, hidden devices and healing switches go back to the defaults.")
                     }
+                }
             }
+            .setting("reset")
         }
     }
 }
