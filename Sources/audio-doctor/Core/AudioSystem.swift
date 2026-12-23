@@ -127,8 +127,12 @@ final class AudioSystem: @unchecked Sendable {
     }
 
     func volume(_ device: DeviceInfo) -> Float? {
-        CA.value(device.objectID, volumeAddress(device), as: Float32.self)
+        CA.value(device.objectID, volumeAddress(device), as: Float32.self).flatMap(Self.usable)
     }
+
+    /// A volume from 0 to 1. A driver can answer with something that is no number,
+    /// which would end the app when it is written as a percentage.
+    static func usable(_ raw: Float) -> Float? { raw.isFinite ? max(0, min(1, raw)) : nil }
 
     /// False when the device only takes volume from its own buttons.
     func volumeSettable(_ device: DeviceInfo) -> Bool {

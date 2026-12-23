@@ -385,6 +385,8 @@ enum SelfTest {
               "summary outside a call")
         check(!Levels.summary(output: boseOut, mic: nil, micMetering: false, micInUse: true, outputBlocked: false).contains("starts when"),
               "a mic in use without a level is not said to be waiting for an app")
+        check(AudioSystem.usable(.nan) == nil && AudioSystem.usable(.infinity) == nil && AudioSystem.usable(1e30) == 1 && AudioSystem.usable(0.4) == 0.4,
+              "a volume that is no number is no volume")
 
         check(Levels.db(unit: Levels.unit(db: -18)) == -18 && Levels.db(unit: Levels.unit(db: -40, floor: -90), floor: -90) == -40,
               "a bar's height reads back as the loudness it was drawn from")
