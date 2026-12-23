@@ -110,7 +110,7 @@ struct DoctorView: View {
         version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev",
         repo: URL(string: "https://github.com/alcatraz627/audio-doctor")!,
         places: [.init("App", "app", Bundle.main.bundlePath),
-                 .init("Log", "text.alignleft", "~/Library/Logs/Audio Doctor/activity.log"),
+                 .init("Log", "text.alignleft", DoctorModel.logURL.path),
                  .init("Settings", "gearshape", "~/Library/Preferences/\(Bundle.main.bundleIdentifier ?? "dev.audio-doctor.menubar").plist")])
 }
 
@@ -812,9 +812,9 @@ struct ActivityTab: View {
             })) {
                 HStack(spacing: 4.pt) {
                     Text("Kept in memory for this session. The full history is in").font(.system(size: 10.pt)).foregroundStyle(.tertiary)
-                    Button("activity.log") { NSWorkspace.shared.activateFileViewerSelecting([DoctorModel.logURL]) }
+                    Button(DoctorModel.logURL.lastPathComponent) { NSWorkspace.shared.activateFileViewerSelecting([DoctorModel.logURL]) }
                         .buttonStyle(.link).font(.system(size: 10.pt))
-                        .hint("Show activity.log in Finder")
+                        .hint("Show \(DoctorModel.logURL.lastPathComponent) in Finder")
                 }
                 FlowLayout {
                     ForEach(LogEntry.Kind.allCases, id: \.self) { k in

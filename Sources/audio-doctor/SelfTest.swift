@@ -410,6 +410,14 @@ enum SelfTest {
                   "pointing at a speaker lights its app and that app's mic, and nothing else")
             check(g.route(through: "gone") == nil && g.words(for: "gone") == nil, "a box that has left lights nothing")
             check(g.words(for: "app-7") == "MacBook Pro Microphone  →  Zoom  →  Big Bose", "an app's route reads from mic to speaker")
+            desk.clients = (1...6).map { (i: Int32) -> ClientInfo in
+                ClientInfo(pid: i, bundleID: nil, name: "App \(i)", outputDeviceIDs: [1], inputDeviceIDs: [], isPlaying: true, isRecording: false)
+            }
+            desk.clients.append(ClientInfo(pid: 7, bundleID: nil, name: "App 7", outputDeviceIDs: [], inputDeviceIDs: [8], isPlaying: false, isRecording: true))
+            let many = GraphLayout(desk, settings: s, compact: false)
+            check(many.words(for: "mic-\(brio.id)") == "Brio 100  →  App 7", "a mic used by an app with no box of its own is not called idle")
+            check(many.words(for: "spk-\(boseOut.id)")?.contains("App 6") == true && many.words(for: "mic-\(mbpMic.id)")?.contains("not recording") == true,
+                  "a speaker names every app on it, and an idle mic stays idle")
 
             // The timeline, on good history and on none
             let scale = TimeScale(end: now, minutes: 10)
@@ -421,6 +429,12 @@ enum SelfTest {
                   "a bar that began before the picture starts at its edge, and call mode is its own bar")
             check(lanes[1].bars.count == 1 && lanes.last?.label == "Zoom", "a missing mic leaves a hole, and an app gets a lane")
             check(scale.x(now.addingTimeInterval(-700), 100) == nil && scale.date(250, 100) == now, "a moment outside the picture has no place on it")
+            func said(_ secondsAgo: Double, event: Bool) -> String {
+                ActivityTimeline.describe(at: now.addingTimeInterval(-secondsAgo), in: Array(past.suffix(1)), scale: scale, isEvent: event)
+            }
+            check(said(3_000, event: true).hasSuffix("before this timeline") && !said(90, event: true).contains("wasn't running"),
+                  "an event the app saw is never said to be from before it ran")
+            check(said(90, event: false).hasSuffix("wasn't running") && said(30, event: true).contains("call mode"), "a moment with a reading is told by it")
             check(ActivityTimeline.color(for: "Big Bose") != ActivityTimeline.color(for: "MacBook Pro Speakers"), "two devices get two colours")
         }
 
@@ -462,6 +476,7 @@ enum SelfTest {
             aWidgetButtonDoesWhatItSays()
             aSecondLaunchIsHeardOnce()
             thePanelFitsTheScreen()
+            check(DoctorView.facts.places.contains { $0.url.path == DoctorModel.logURL.path }, "About points at the log this copy writes")
         }
         rehearsalLeavesNothingBehind()
 
