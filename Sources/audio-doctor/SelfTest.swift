@@ -261,6 +261,13 @@ enum SelfTest {
         check(!dev(9, "x", "USB", .output, .usb, ch: 1, rate: 16_000).isInCallMode, "16 kHz USB is not call mode")
         check(boseMic.isSameHardware(as: boseOut) && !mbpMic.isSameHardware(as: boseOut), "headset sides pair up")
 
+        // The command line
+        check(Flags.read(["--help"]) == .help && Flags.read(["--bogus"]) == .wrong("unknown: --bogus"), "help and an unknown flag never start the app")
+        check(Flags.read(["--capture"]) == .wrong("--capture needs <dir>") && Flags.read(["--rehearse", "/tmp"]) == .wrong("--rehearse needs <steps>"),
+              "a flag without its value never starts the app")
+        check(Flags.read([]) == .go && Flags.read(["--auto-quit", "600", "--observe", "-textSize", "large", "--probe-cost", "panel", "30", "--solid"]) == .go,
+              "the flags in use are known, and so is a setting given for one run")
+
         // Diagnosis
         let slack = ClientInfo(pid: 10, bundleID: "com.tinyspeck.slackmacgap", name: "Slack",
                                outputDeviceIDs: [1], inputDeviceIDs: [2], isPlaying: true, isRecording: true)
