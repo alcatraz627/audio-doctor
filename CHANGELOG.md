@@ -9,6 +9,15 @@ Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.pli
 - A muted mic no longer colours the icon, and a call on the headset's own mic is amber. Red is for a headset that is stuck.
 - The hover card leaves out the lines that said nothing had happened.
 
+### Fixed
+- A widget button moves sound only to the device it names. If that device has gone, it does nothing.
+- Pause and Resume in the widget each do one thing, so a late press cannot flip it back.
+- A microphone allowed after the panel closed is no longer opened, and closing the panel stops the sound meter even while macOS is asking.
+- A panel taller than the screen scrolls, and its buttons stay in view.
+- A mic in use that cannot be measured says so, in place of "no app is using the mic".
+- A device that reports a volume that is no number no longer ends the app.
+- Opening the app a second time with `--open-settings` opens Settings in the copy that runs.
+
 ## 0.4.0 (2026-12-23)
 
 ### Added
