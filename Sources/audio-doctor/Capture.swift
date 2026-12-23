@@ -13,6 +13,7 @@ enum Capture {
 
     static func run(into dir: URL, model: DoctorModel, tester: AudioTester) {
         Bluetooth.mayAsk = false
+        let putBack = OwnChoices.hold()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let tabs: [(String, DoctorView.Tab)] = DoctorView.Tab.allCases.map { ($0.rawValue.lowercased(), $0) }
         var live: [Item] = [
@@ -77,7 +78,11 @@ enum Capture {
             ({ tester.poseForCapture(mode: .playing, secondsLeft: 3) }, [testCard("test-playing")]),
             ({ tester.poseForCapture(notice: "Level test ended after 20 seconds") }, [testCard("test-notice")]),
         ]
-        runPhase(0, of: phases + posed(model: model, tester: tester), into: dir)
+        runPhase(0, of: phases + posed(model: model, tester: tester), into: dir) {
+            putBack()
+            print("captured to \(dir.path)")
+            NSApp.terminate(nil)
+        }
     }
 
     /// The same screens with a made-up desk behind them, and each thing the pointer can light, lit.
@@ -110,6 +115,8 @@ enum Capture {
             ({ tester.poseForCapture(); model.poseForCapture(.music) }, scene("music")),
             ({ model.poseForCapture(.empty) }, scene("empty")),
             ({ model.poseForCapture(.call) }, scene("call") + [
+                // A screen with less room than the panel would like.
+                ("call-menu-short", AnyView(MenuView(model: model, tester: tester, levels: sound, room: 420, openDoctor: {}).padding(1)), nil),
                 ("lit-route-app", tab(OverviewTab(model: model, tester: tester, pointed: chrome)), 620),
                 ("lit-route-device", tab(OverviewTab(model: model, tester: tester, pointed: "spk-\(bose.id)")), 620),
                 ("lit-meter", levels(.left), nil), ("lit-band", levels(.band(14)), nil), ("lit-band-lost", levels(.band(33)), nil),
@@ -129,14 +136,10 @@ enum Capture {
         ]
     }
 
-    private static func runPhase(_ i: Int, of phases: [(setup: () -> Void, items: [Item])], into dir: URL) {
-        guard i < phases.count else {
-            print("captured to \(dir.path)")
-            NSApp.terminate(nil)
-            return
-        }
+    private static func runPhase(_ i: Int, of phases: [(setup: () -> Void, items: [Item])], into dir: URL, done: @escaping () -> Void) {
+        guard i < phases.count else { return done() }
         phases[i].setup()
-        render(phases[i].items, into: dir) { runPhase(i + 1, of: phases, into: dir) }
+        render(phases[i].items, into: dir) { runPhase(i + 1, of: phases, into: dir, done: done) }
     }
 
     private static func render(_ items: [Item], into dir: URL, done: @escaping () -> Void) {

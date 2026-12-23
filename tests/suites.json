@@ -76,6 +76,27 @@
    "find": "return othersRecording ? id : nil",
    "replace": "return id",
    "suite": "self-test"
+  },
+  {
+   "name": "a mic allowed after the panel closed is not opened",
+   "file": "Sources/audio-doctor/Core/LevelMonitor.swift",
+   "find": "guard DispatchQueue.main.sync(execute: { MainActor.assumeIsolated { stillWanted() } }) else { return }",
+   "replace": "_ = stillWanted",
+   "suite": "self-test"
+  },
+  {
+   "name": "a widget button moves sound only to the device it names",
+   "file": "Sources/audio-doctor/Model/SoundState.swift",
+   "find": "return drawn?[keyPath: side]?.next == next",
+   "replace": "return !next.isEmpty",
+   "suite": "self-test"
+  },
+  {
+   "name": "the panel never outgrows its screen",
+   "file": "Sources/audio-doctor/UI/MenuView.swift",
+   "find": ".frame(maxHeight: room)",
+   "replace": "",
+   "suite": "self-test"
   }
  ]
 }

@@ -9,6 +9,7 @@ final class DesktopWidget {
     private let model: DoctorModel
     private let host = WidgetHost(folder: "Audio Doctor")
     private var feed: AnyCancellable?
+    private var published: SoundState?
 
     init?(model: DoctorModel) {
         guard Bundle.main.bundleIdentifier == "dev.audio-doctor.menubar", Bundle.main.bundlePath.hasSuffix(".app"), !model.observeOnly else { return nil }
@@ -16,7 +17,8 @@ final class DesktopWidget {
         host.start()
         host.on("NextOutput") { [weak self] in self?.next(.output) }
         host.on("NextMic") { [weak self] in self?.next(.input) }
-        host.on("Healing") { [weak self] in self?.model.settings.enabled.toggle() }
+        host.on("HealingOff") { [weak self] in self?.model.settings.enabled = false }
+        host.on("HealingOn") { [weak self] in self?.model.settings.enabled = true }
         feed = model.objectWillChange.debounce(for: .seconds(0.3), scheduler: DispatchQueue.main).sink { [weak self] _ in self?.publish() }
         publish()
     }
@@ -25,6 +27,7 @@ final class DesktopWidget {
         guard model.hasRead else { return }
         let state = Self.state(of: model)
         host.publish(state, headline: state.headline)
+        published = state
     }
 
     static func state(of model: DoctorModel) -> SoundState {
@@ -48,8 +51,12 @@ final class DesktopWidget {
         return real[(i + 1) % real.count]
     }
 
+    /// Moves on only to the device the widget was last told to name. The devices
+    /// may have changed since, and sound must not go anywhere the button did not say.
     private func next(_ d: Direction) {
-        guard let now = model.snapshot.current(d), let to = Self.after(now, model.menuDevices(d)) else { return }
+        let side: KeyPath<SoundState, SoundState.Side?> = d == .output ? \.output : \.input
+        guard Self.state(of: model).offers(as: published, side),
+              let now = model.snapshot.current(d), let to = Self.after(now, model.menuDevices(d)) else { return }
         model.choose(to)
     }
 }

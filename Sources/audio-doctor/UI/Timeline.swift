@@ -96,8 +96,9 @@ struct ActivityTimeline: View {
     private func foot(_ scale: TimeScale) -> some View {
         GeometryReader { geo in
             let left = labelW + 8.pt, w = geo.size.width - left
-            if let when = pointer.map({ scale.date(min(max($0, 0), w), w) }) ?? mark {
-                Text(describe(at: when, now: scale.end)).foregroundStyle(.primary)
+            let at = pointer.map { scale.date(min(max($0, 0), w), w) }
+            if let when = at ?? mark {
+                Text(Self.describe(at: when, in: history, scale: scale, isEvent: at == nil)).foregroundStyle(.primary)
                     .lineLimit(1).truncationMode(.tail).minimumScaleFactor(0.85)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -117,10 +118,15 @@ struct ActivityTimeline: View {
         .frame(height: 14.pt)
     }
 
-    private func describe(at t: Date, now: Date) -> String {
-        let ago = Int(now.timeIntervalSince(t))
+    /// One moment in words. An event is something the app saw, so it was running then,
+    /// even when the event is older than the history or came before its first reading.
+    static func describe(at t: Date, in history: [HistorySample], scale: TimeScale, isEvent: Bool = false) -> String {
+        let ago = Int(scale.end.timeIntervalSince(t))
         let when = ago < 5 ? "now" : Self.clockSeconds.string(from: t)
-        guard let s = history.last(where: { $0.at <= t }) else { return "\(when)   Audio Doctor wasn't running" }
+        if isEvent, t < scale.start { return "\(when)   before this timeline" }
+        guard let s = history.last(where: { $0.at <= t }) else {
+            return "\(when)   \(isEvent ? "before the first reading" : "Audio Doctor wasn't running")"
+        }
         if s.gap { return "\(when)   the Mac was asleep" }
         let callMode = (s.output?.isInCallMode ?? false) ? ", call mode" : ""
         var parts = ["\(s.output?.name ?? "no output")\(callMode)", "mic \(s.input?.name ?? "none")"]

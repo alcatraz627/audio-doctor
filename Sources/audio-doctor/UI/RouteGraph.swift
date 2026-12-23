@@ -87,6 +87,8 @@ struct GraphLayout {
     private(set) var middle: [GraphNode] = []
     private(set) var speakers: [GraphNode] = []
     private var links: [(from: String, to: String, kind: GraphEdge.Kind)] = []
+    /// Apps on a device that the picture has no box for, by the device's box.
+    private var undrawn: [String: [String]] = [:]
     let compact: Bool
 
     var nodeH: CGFloat { compact ? 34.pt : 44.pt }
@@ -121,6 +123,14 @@ struct GraphLayout {
                                  callMode: d.isInCallMode, active: playing, settings: settings))
         }
 
+        // The devices an app records from and plays to. One that names none is on the default.
+        func recordedFrom(_ c: ClientInfo) -> [DeviceInfo] {
+            c.isRecording ? (c.inputDeviceIDs.isEmpty ? [s.defaultInputID] : c.inputDeviceIDs).compactMap { s.device(objectID: $0, .input) } : []
+        }
+        func playedOn(_ c: ClientInfo) -> [DeviceInfo] {
+            c.isPlaying ? (c.outputDeviceIDs.isEmpty ? [s.defaultOutputID] : c.outputDeviceIDs).compactMap { s.device(objectID: $0, .output) } : []
+        }
+
         let maxApps = compact ? 3 : 6
         let apps = s.clients
         let shown = apps.count > maxApps ? Array(apps.prefix(maxApps - 1)) : apps
@@ -144,18 +154,12 @@ struct GraphLayout {
                                     symbol: c.isSystem ? "bell" : c.isSelf ? "stethoscope" : "app.badge",
                                     inUse: false, callMode: false, active: true, rank: nil,
                                     help: role.isEmpty ? c.name : "\(c.name), \(role)", icon: AppIcon.image(for: c)))
-            if c.isRecording {
-                for id in c.inputDeviceIDs.isEmpty ? [s.defaultInputID] : c.inputDeviceIDs {
-                    guard let d = s.device(objectID: id, .input) else { continue }
-                    links.append(("mic-\(d.id)", "app-\(c.pid)", d.transport.isBluetooth ? .call : .active))
-                }
-            }
-            if c.isPlaying {
-                for id in c.outputDeviceIDs.isEmpty ? [s.defaultOutputID] : c.outputDeviceIDs {
-                    guard let d = s.device(objectID: id, .output) else { continue }
-                    links.append(("app-\(c.pid)", "spk-\(d.id)", d.isInCallMode ? .call : .active))
-                }
-            }
+            for d in recordedFrom(c) { links.append(("mic-\(d.id)", "app-\(c.pid)", d.transport.isBluetooth ? .call : .active)) }
+            for d in playedOn(c) { links.append(("app-\(c.pid)", "spk-\(d.id)", d.isInCallMode ? .call : .active)) }
+        }
+        for c in apps.dropFirst(shown.count) {
+            for d in recordedFrom(c) { undrawn["mic-\(d.id)", default: []].append(c.name) }
+            for d in playedOn(c) { undrawn["spk-\(d.id)", default: []].append(c.name) }
         }
         if apps.count > shown.count {
             middle.append(GraphNode(id: "more", kind: .more, title: "+\(apps.count - shown.count) more", subtitle: "",
@@ -197,8 +201,12 @@ struct GraphLayout {
     func words(for id: String) -> String? {
         let all = mics + middle + speakers
         guard let n = all.first(where: { $0.id == id }) else { return nil }
-        func names(_ ids: [String]) -> String { ids.compactMap { i in all.first { $0.id == i }?.title }.joined(separator: ", ") }
-        let ins = names(links.filter { $0.to == id }.map(\.from)), outs = names(links.filter { $0.from == id }.map(\.to))
+        func names(_ ids: [String], and more: [String] = []) -> String {
+            (ids.compactMap { i in all.first { $0.id == i }?.title } + more).joined(separator: ", ")
+        }
+        let unseen = undrawn[id] ?? []
+        let ins = names(links.filter { $0.to == id }.map(\.from), and: n.kind == .speaker ? unseen : [])
+        let outs = names(links.filter { $0.from == id }.map(\.to), and: n.kind == .mic ? unseen : [])
         switch n.kind {
         case .app, .hub:
             return [ins, n.title, outs].filter { !$0.isEmpty }.joined(separator: "  →  ")

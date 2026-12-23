@@ -10,17 +10,38 @@ let app = "dev.audio-doctor.menubar"
 struct NextOutput: AppIntent {
     static let title: LocalizedStringResource = "Next output"
     static let isDiscoverable = false
-    func perform() async throws -> some IntentResult { await WidgetWord.send("NextOutput", to: app); return .result() }
+    func perform() async throws -> some IntentResult { await Drawn.send("NextOutput", if: \.output); return .result() }
 }
 struct NextMic: AppIntent {
     static let title: LocalizedStringResource = "Next microphone"
     static let isDiscoverable = false
-    func perform() async throws -> some IntentResult { await WidgetWord.send("NextMic", to: app); return .result() }
+    func perform() async throws -> some IntentResult { await Drawn.send("NextMic", if: \.input); return .result() }
 }
-struct ToggleHealing: AppIntent {
-    static let title: LocalizedStringResource = "Healing on or off"
+// Two buttons and not one that flips: the widget may be drawn before healing was changed elsewhere.
+struct PauseHealing: AppIntent {
+    static let title: LocalizedStringResource = "Pause healing"
     static let isDiscoverable = false
-    func perform() async throws -> some IntentResult { await WidgetWord.send("Healing", to: app); return .result() }
+    func perform() async throws -> some IntentResult { await WidgetWord.send("HealingOff", to: app); return .result() }
+}
+struct ResumeHealing: AppIntent {
+    static let title: LocalizedStringResource = "Resume healing"
+    static let isDiscoverable = false
+    func perform() async throws -> some IntentResult { await WidgetWord.send("HealingOn", to: app); return .result() }
+}
+
+/// What the widget on the desktop shows, kept from when it was drawn. A button
+/// that names a device is passed on only while the app still means that device;
+/// otherwise the press only draws the widget again, with the right name.
+enum Drawn {
+    private static let key = "drawn"
+
+    static func keep(_ state: SoundState?) { UserDefaults.standard.set(state.flatMap { try? JSONEncoder().encode($0) }, forKey: key) }
+
+    static func send(_ word: String, if side: KeyPath<SoundState, SoundState.Side?>) async {
+        let drawn = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(SoundState.self, from: $0) }
+        guard SoundEntry.now().state?.offers(as: drawn, side) == true else { return }
+        await WidgetWord.send(word, to: app)
+    }
 }
 
 struct SoundEntry: TimelineEntry {
@@ -37,8 +58,10 @@ struct SoundProvider: TimelineProvider {
     func placeholder(in context: Context) -> SoundEntry { SoundEntry(date: Date()) }
     func getSnapshot(in context: Context, completion: @escaping (SoundEntry) -> Void) { completion(.now()) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<SoundEntry>) -> Void) {
+        let entry = SoundEntry.now()
+        Drawn.keep(entry.state)
         // The app asks for a redraw when a device changes. This is for the cost.
-        completion(Timeline(entries: [.now()], policy: .after(Date().addingTimeInterval(1800))))
+        completion(Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(1800))))
     }
 }
 
@@ -95,8 +118,8 @@ struct SoundView: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 6) {
-                WidgetButton(intent: ToggleHealing(), symbol: s.healing ? "pause.fill" : "cross.case.fill",
-                             says: s.healing ? "Pause healing" : "Resume healing", title: s.healing ? "Pause healing" : "Resume healing")
+                if s.healing { WidgetButton(intent: PauseHealing(), symbol: "pause.fill", says: "Pause healing", title: "Pause healing") }
+                else { WidgetButton(intent: ResumeHealing(), symbol: "cross.case.fill", says: "Resume healing", title: "Resume healing") }
                 WidgetFoot(cost: entry.cost)
             }
         }

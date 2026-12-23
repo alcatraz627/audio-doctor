@@ -14,7 +14,7 @@ W_NAME="Audio Doctor"
 W_VERSION="$(cat "${ROOT}/VERSION")"
 W_WORK="${ROOT}/.build"
 W_READS=("/Library/Application Support/Audio Doctor/widget/" "/Library/Application Support/sys-monitor/shared/")
-W_INTENTS=("NextOutput|Next output" "NextMic|Next microphone" "ToggleHealing|Healing on or off")
+W_INTENTS=("NextOutput|Next output" "NextMic|Next microphone" "PauseHealing|Pause healing" "ResumeHealing|Resume healing")
 W_SOURCES=(
     "${ROOT}/Widget/AudioWidget.swift"
     "${ROOT}/Sources/audio-doctor/Model/SoundState.swift"

@@ -89,7 +89,8 @@ struct LevelsCard: View {
                 .accessibilityLabel("Loudness by pitch")
             PitchAxis(cut: output.flatMap { cut == nil ? nil : $0.sampleRate / 2 })
 
-            Text(Levels.summary(output: output, mic: f.micStats, micMetering: f.micMetering, outputBlocked: f.outputBlocked))
+            Text(Levels.summary(output: output, mic: f.micStats, micMetering: f.micMetering, micInUse: f.micInUse,
+                                outputBlocked: f.outputBlocked))
                 .font(Theme.small).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if f.outputBlocked {
@@ -150,32 +151,36 @@ private struct Readout: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            Text(words).font(.system(size: 10.pt, weight: .medium).monospacedDigit())
-                .foregroundStyle(lost ? Color.red : Color.primary).lineLimit(1)
+            Text(spot.words(levels.reading, cut: cut)).font(.system(size: 10.pt, weight: .medium).monospacedDigit())
+                .foregroundStyle(spot.isLost(cut: cut) ? Color.red : Color.primary).lineLimit(1)
         }
     }
+}
 
-    private var lost: Bool { if case .band(let i) = spot, let cut { return i >= cut }; return false }
+extension LevelsCard.Spot {
+    /// A pitch that a call-mode headset drops.
+    func isLost(cut: Int?) -> Bool { if case .band(let i) = self, let cut { return i >= cut }; return false }
 
-    private var words: String {
-        let r = levels.reading
+    /// What the reading says at this spot.
+    @MainActor func words(_ r: LevelMonitor.Reading, cut: Int?) -> String {
         func meter(_ v: Float, _ peak: Float) -> String {
             v <= 0 && peak <= 0 ? "silent" : "\(Levels.db(unit: v)) dB, peak \(Levels.db(unit: peak))"
         }
-        switch spot {
+        switch self {
         case .left: return "left " + meter(r.left, r.peakLeft)
         case .right: return "right " + meter(r.right, r.peakRight)
-        case .mic: return r.micMetering ? "mic " + meter(r.mic, r.micPeak) : "no app is using the mic"
+        case .mic: return r.micMetering ? "mic " + meter(r.mic, r.micPeak)
+            : r.micInUse ? "mic in use, no level" : "no app is using the mic"
         case .band(let i):
             let hz = Levels.bandHz(i), v = r.bands.indices.contains(i) ? r.bands[i] : 0
-            let level = lost ? "lost in call mode" : v <= 0.01 ? "silent" : "\(Levels.db(unit: v, floor: -90)) dB"
+            let level = isLost(cut: cut) ? "lost in call mode" : v <= 0.01 ? "silent" : "\(Levels.db(unit: v, floor: -90)) dB"
             return "\(Levels.pitch(hz)) · \(Levels.pitchName(hz)) · \(level)"
         case .moment(let slot):
             let ago = Int((Double(LevelMonitor.moments - 1 - slot) * LevelMonitor.momentSeconds).rounded())
             let when = ago == 0 ? "now" : "\(ago) s ago"
             let i = slot - (LevelMonitor.moments - r.micHistory.count)
             guard r.micHistory.indices.contains(i) else { return "\(when) · not measured" }
-            let db = Levels.db(unit: r.micHistory[i])
+            let db = Int(r.micHistory[i].rounded())
             guard let room = r.micStats.map({ Int($0.roomDB.rounded()) }) else { return "\(when) · \(db) dB" }
             return db - room < 4 ? "\(when) · the room" : "\(when) · \(db - room) dB above the room"
         }

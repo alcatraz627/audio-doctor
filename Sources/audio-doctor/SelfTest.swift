@@ -1,4 +1,6 @@
+import ClaudeMacKit
 import Foundation
+import SwiftUI
 
 /// `audio-doctor --self-test`: checks the routing rules against invented
 /// devices. Stands in for XCTest, which needs full Xcode.
@@ -47,11 +49,110 @@ enum SelfTest {
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         check(levels.reading.outputRunning && !tap.stopped, "the tap is used once it is there")
         levels.stop()
-        levels.start()
-        levels.stop()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         tap.stopped = false
+        levels.start()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        levels.stop()
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         check(tap.stopped && !levels.reading.outputRunning, "a tap that comes too late is stopped")
+    }
+
+    /// The panel closes while macOS still waits for an answer about the microphone:
+    /// the sound tap stops at once, and the answer opens no microphone.
+    @MainActor private static func closingThePanelEndsTheMeters() {
+        final class Fake: LevelSource, @unchecked Sendable { var opened = false, stopped = false; func stop() { stopped = true } }
+        let tap = Fake(), mic = Fake(), model = DoctorModel(observeOnly: true)
+        model.poseForCapture(.call)
+        let levels = LevelMonitor(model: model)
+        levels.openOutput = { _, _ in tap }
+        levels.micAllowed = { Thread.sleep(forTimeInterval: 0.8); return true }
+        levels.openMic = { _, _ in mic.opened = true; return mic }
+        levels.start()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check(LevelsCard.Spot.mic.words(levels.reading, cut: nil) == "mic in use, no level", "a mic in use that can't be read is not called unused")
+        levels.stop()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check(tap.stopped, "the sound tap stops while the microphone question is still open")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.9))
+        check(!mic.opened, "a microphone allowed after the panel closed is not opened")
+        levels.start()
+        RunLoop.main.run(until: Date().addingTimeInterval(1.1))
+        check(mic.opened && levels.reading.micMetering, "a microphone allowed while the panel is open is metered")
+        levels.stop()
+    }
+
+    /// The mic strip draws nothing under -60 dB, and still says what was measured.
+    @MainActor private static func aQuietRoomIsComparedAsMeasured() {
+        var r = LevelMonitor.Reading()
+        r.micHistory = [-70, -50]
+        r.micStats = Levels.MicStats(roomDB: -70, voiceDB: -50)
+        let first = LevelMonitor.moments - 2
+        check(LevelsCard.Spot.moment(first).words(r, cut: nil).hasSuffix("· the room"), "a moment as quiet as the room is the room")
+    }
+
+    /// A widget stays on the desktop as it was drawn while devices come and go.
+    @MainActor private static func aWidgetButtonDoesWhatItSays() {
+        func state(next: String?) -> SoundState {
+            SoundState(word: "Sound is well", level: 0, healing: true, output: .init(name: "Big Bose", symbol: "headphones", why: "", next: next))
+        }
+        let drawn = state(next: "USB headset"), now = state(next: "MacBook Pro Speakers")
+        check(!now.offers(as: drawn, \.output) && now.offers(as: now, \.output), "a button moves sound only to the device it names")
+        check(!now.offers(as: nil, \.output) && !state(next: nil).offers(as: state(next: nil), \.output), "with no device named, nothing moves")
+        check(now.headline != drawn.headline, "another next device draws the widget again")
+    }
+
+    /// A second launch reaches the copy that runs, with what it asked for, and never a copy that only watches.
+    @MainActor private static func aSecondLaunchIsHeardOnce() {
+        let id = "audio-doctor-selftest-\(getpid())", folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var heard: [String] = []
+        Handoff.listen([], id: id, show: { heard.append("show") }, openSettings: { heard.append("settings") })
+        Handoff.listen(["--observe"], id: id, show: { heard.append("watcher") }, openSettings: { heard.append("watcher") })
+        check(Handoff.claim([], in: folder, id: id) && Handoff.claim(["--observe"], in: folder, id: id), "the first copy goes on, and one that only watches")
+        check(!Handoff.claim(["--open-settings"], in: folder, id: id), "a second copy does not go on")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        check(heard == ["show", "settings"], "a second launch for Settings opens Settings, in the running copy alone: \(heard)")
+    }
+
+    /// The panel at the largest text size, in a call, on a screen too short for it.
+    @MainActor private static func thePanelFitsTheScreen() {
+        TextSize.factor = 1.4
+        defer { TextSize.factor = 1 }
+        let model = DoctorModel(observeOnly: true)
+        model.poseForCapture(.call)
+        func height(_ room: CGFloat?) -> CGFloat {
+            let host = NSHostingController(rootView: MenuView(model: model, tester: AudioTester(live: false), levels: LevelMonitor(model: model, fixed: .sample),
+                                                              room: room, openDoctor: {}))
+            host.sizingOptions = [.preferredContentSize]
+            host.view.layoutSubtreeIfNeeded()
+            return host.preferredContentSize.height
+        }
+        let whole = height(nil)
+        check(whole > 680 && height(680) == 680, "the panel is never taller than its screen: \(whole), \(height(680))")
+        check(height(3_000) == whole, "with room to spare the panel is as tall as what is in it")
+    }
+
+    static func rehearsalLeavesNothingBehind() {
+        MainActor.assumeIsolated {
+            let tester = AudioTester(live: false)
+            tester.echoTest()
+            tester.startMeter()
+            tester.stereoCheck()
+            check(tester.mode == .idle && tester.waitingForMic == nil && !tester.checkingStereo && tester.notice != nil, "a rehearsal records and plays nothing")
+            let domain = "audio-doctor-selftest", own = UserDefaults(suiteName: domain)!, typed = own.volatileDomain(forName: UserDefaults.argumentDomain)
+            defer { own.removePersistentDomain(forName: domain) }
+            own.set("login", forKey: "settings.search")
+            own.setVolatileDomain(["textSize": "largest"], forName: UserDefaults.argumentDomain)
+            let putBack = OwnChoices.hold(in: own, domain: domain)
+            own.set("headset", forKey: "settings.search")
+            own.set(true, forKey: DockPresence.switcherKey)
+            putBack()
+            own.setVolatileDomain(typed, forName: UserDefaults.argumentDomain)
+            check(own.object(forKey: "textSize") == nil, "a text size asked for on the command line is not saved")
+            check(own.string(forKey: "settings.search") == "login" && own.object(forKey: DockPresence.switcherKey) == nil,
+                  "a rehearsal puts back the search and the Dock choice")
+        }
     }
 
     static func run() -> Bool {
@@ -287,6 +388,10 @@ enum SelfTest {
         check(Levels.summary(output: boseOut, mic: nil, micMetering: false, outputBlocked: false)
               == "Full range: 48 kHz stereo. The mic meter starts when an app uses the mic.",
               "summary outside a call")
+        check(!Levels.summary(output: boseOut, mic: nil, micMetering: false, micInUse: true, outputBlocked: false).contains("starts when"),
+              "a mic in use without a level is not said to be waiting for an app")
+        check(AudioSystem.usable(.nan) == nil && AudioSystem.usable(.infinity) == nil && AudioSystem.usable(1e30) == 1 && AudioSystem.usable(0.4) == 0.4,
+              "a volume that is no number is no volume")
 
         check(Levels.db(unit: Levels.unit(db: -18)) == -18 && Levels.db(unit: Levels.unit(db: -40, floor: -90), floor: -90) == -40,
               "a bar's height reads back as the loudness it was drawn from")
@@ -312,6 +417,14 @@ enum SelfTest {
                   "pointing at a speaker lights its app and that app's mic, and nothing else")
             check(g.route(through: "gone") == nil && g.words(for: "gone") == nil, "a box that has left lights nothing")
             check(g.words(for: "app-7") == "MacBook Pro Microphone  →  Zoom  →  Big Bose", "an app's route reads from mic to speaker")
+            desk.clients = (1...6).map { (i: Int32) -> ClientInfo in
+                ClientInfo(pid: i, bundleID: nil, name: "App \(i)", outputDeviceIDs: [1], inputDeviceIDs: [], isPlaying: true, isRecording: false)
+            }
+            desk.clients.append(ClientInfo(pid: 7, bundleID: nil, name: "App 7", outputDeviceIDs: [], inputDeviceIDs: [8], isPlaying: false, isRecording: true))
+            let many = GraphLayout(desk, settings: s, compact: false)
+            check(many.words(for: "mic-\(brio.id)") == "Brio 100  →  App 7", "a mic used by an app with no box of its own is not called idle")
+            check(many.words(for: "spk-\(boseOut.id)")?.contains("App 6") == true && many.words(for: "mic-\(mbpMic.id)")?.contains("not recording") == true,
+                  "a speaker names every app on it, and an idle mic stays idle")
 
             // The timeline, on good history and on none
             let scale = TimeScale(end: now, minutes: 10)
@@ -323,6 +436,12 @@ enum SelfTest {
                   "a bar that began before the picture starts at its edge, and call mode is its own bar")
             check(lanes[1].bars.count == 1 && lanes.last?.label == "Zoom", "a missing mic leaves a hole, and an app gets a lane")
             check(scale.x(now.addingTimeInterval(-700), 100) == nil && scale.date(250, 100) == now, "a moment outside the picture has no place on it")
+            func said(_ secondsAgo: Double, event: Bool) -> String {
+                ActivityTimeline.describe(at: now.addingTimeInterval(-secondsAgo), in: Array(past.suffix(1)), scale: scale, isEvent: event)
+            }
+            check(said(3_000, event: true).hasSuffix("before this timeline") && !said(90, event: true).contains("wasn't running"),
+                  "an event the app saw is never said to be from before it ran")
+            check(said(90, event: false).hasSuffix("wasn't running") && said(30, event: true).contains("call mode"), "a moment with a reading is told by it")
             check(ActivityTimeline.color(for: "Big Bose") != ActivityTimeline.color(for: "MacBook Pro Speakers"), "two devices get two colours")
         }
 
@@ -359,7 +478,16 @@ enum SelfTest {
         check(SettingsStore.load(suite) == custom, "settings round-trip")
         suite.removePersistentDomain(forName: "audio-doctor-selftest")
 
-        MainActor.assumeIsolated { slowSoundNeverHoldsTheApp() }
+        MainActor.assumeIsolated {
+            slowSoundNeverHoldsTheApp()
+            closingThePanelEndsTheMeters()
+            aQuietRoomIsComparedAsMeasured()
+            aWidgetButtonDoesWhatItSays()
+            aSecondLaunchIsHeardOnce()
+            thePanelFitsTheScreen()
+            check(DoctorView.facts.places.contains { $0.url.path == DoctorModel.logURL.path }, "About points at the log this copy writes")
+        }
+        rehearsalLeavesNothingBehind()
 
         // Text size: a measurement written as a bare number would not follow it. Read
         // from the sources, so it runs only on a Mac that has them.

@@ -1061,6 +1061,7 @@ final class DoctorModel: ObservableObject {
     @Published private(set) var loginError: String?
 
     func setLaunchAtLogin(_ on: Bool) {
+        guard !posed else { return }   // a rehearsal never changes how the Mac starts
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             loginError = nil

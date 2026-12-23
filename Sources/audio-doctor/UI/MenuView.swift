@@ -9,14 +9,17 @@ struct MenuView: View {
     let levels: LevelMonitor
     let openDoctor: () -> Void
     var openSettings: () -> Void = {}
+    /// The most height the screen has for it, or nil for as much as it likes.
+    let room: CGFloat?
     /// What the pointer is over, said in the foot line: this panel cannot show tooltips.
     @State private var hint: String
 
-    init(model: DoctorModel, tester: AudioTester, levels: LevelMonitor, hint: String = "",
+    init(model: DoctorModel, tester: AudioTester, levels: LevelMonitor, hint: String = "", room: CGFloat? = nil,
          openSettings: @escaping () -> Void = {}, openDoctor: @escaping () -> Void) {
         self.model = model
         self.tester = tester
         self.levels = levels
+        self.room = room
         self.openDoctor = openDoctor
         self.openSettings = openSettings
         _hint = State(initialValue: hint)
@@ -24,7 +27,26 @@ struct MenuView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.s) {
-            header.padding(.bottom, Theme.xs)
+            header.padding(.bottom, Theme.xs).padding(.horizontal, Theme.m)
+            // On a screen too short for all of it this part scrolls, so the buttons at the foot stay in reach.
+            ScrollView { cards.padding(.horizontal, Theme.m) }.scrollBounceBehavior(.basedOnSize)
+            Group {
+                footer.padding(.top, Theme.xs)
+                hintLine
+            }
+            .padding(.horizontal, Theme.m)
+        }
+        .padding(.vertical, Theme.m)
+        .frame(width: 340.pt)
+        .frame(maxHeight: room)
+        .environment(\.hintMedium, .line($hint))
+        .animation(Motion.slow, value: tester.mode)
+        .animation(Motion.slow, value: model.findings.map(\.id))
+        .animation(Motion.slow, value: model.toast)
+    }
+
+    private var cards: some View {
+        VStack(alignment: .leading, spacing: Theme.s) {
             if model.observeOnly {
                 Banner(symbol: "eye", text: "Observe-only: explains, never changes devices.", tint: .orange)
             }
@@ -71,15 +93,7 @@ struct MenuView: View {
                     .padding(.horizontal, Theme.xs)
                     .transition(.opacity)
             }
-            footer.padding(.top, Theme.xs)
-            hintLine
         }
-        .padding(Theme.m)
-        .frame(width: 340.pt)
-        .environment(\.hintMedium, .line($hint))
-        .animation(Motion.slow, value: tester.mode)
-        .animation(Motion.slow, value: model.findings.map(\.id))
-        .animation(Motion.slow, value: model.toast)
     }
 
     private var header: some View {

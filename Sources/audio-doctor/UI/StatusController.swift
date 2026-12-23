@@ -112,8 +112,9 @@ final class StatusController: NSObject {
         guard let button = statusItem.button else { return }
         model.refresh()
         levels.start()
+        let room = Self.room(below: button)
         let view = Scaled { [model, tester, levels, weak self] in
-            MenuView(model: model, tester: tester, levels: levels, openSettings: {
+            MenuView(model: model, tester: tester, levels: levels, room: room, openSettings: {
                 self?.closeMenu()
                 self?.openSettings()
             }, openDoctor: {
@@ -133,6 +134,12 @@ final class StatusController: NSObject {
         menuPanel.makeKeyAndOrderFront(nil)
         button.highlight(true)
         outside.start()
+    }
+
+    /// From just under the icon to the foot of its screen, less the gap the panel hangs by.
+    private static func room(below icon: NSView) -> CGFloat? {
+        guard let bar = icon.window, let screen = bar.screen ?? NSScreen.main else { return nil }
+        return bar.convertToScreen(icon.convert(icon.bounds, to: nil)).minY - screen.visibleFrame.minY - 12
     }
 
     func closeMenu() {
