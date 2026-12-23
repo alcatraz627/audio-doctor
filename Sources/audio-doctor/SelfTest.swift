@@ -1,3 +1,4 @@
+import ClaudeMacKit
 import Foundation
 
 /// `audio-doctor --self-test`: checks the routing rules against invented
@@ -47,11 +48,46 @@ enum SelfTest {
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         check(levels.reading.outputRunning && !tap.stopped, "the tap is used once it is there")
         levels.stop()
-        levels.start()
-        levels.stop()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         tap.stopped = false
+        levels.start()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        levels.stop()
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         check(tap.stopped && !levels.reading.outputRunning, "a tap that comes too late is stopped")
+    }
+
+    /// The panel closes while macOS still waits for an answer about the microphone:
+    /// the sound tap stops at once, and the answer opens no microphone.
+    @MainActor private static func closingThePanelEndsTheMeters() {
+        final class Fake: LevelSource, @unchecked Sendable { var opened = false, stopped = false; func stop() { stopped = true } }
+        let tap = Fake(), mic = Fake(), model = DoctorModel(observeOnly: true)
+        model.poseForCapture(.call)
+        let levels = LevelMonitor(model: model)
+        levels.openOutput = { _, _ in tap }
+        levels.micAllowed = { Thread.sleep(forTimeInterval: 0.8); return true }
+        levels.openMic = { _, _ in mic.opened = true; return mic }
+        levels.start()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check(LevelsCard.Spot.mic.words(levels.reading, cut: nil) == "mic in use, no level", "a mic in use that can't be read is not called unused")
+        levels.stop()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check(tap.stopped, "the sound tap stops while the microphone question is still open")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.9))
+        check(!mic.opened, "a microphone allowed after the panel closed is not opened")
+        levels.start()
+        RunLoop.main.run(until: Date().addingTimeInterval(1.1))
+        check(mic.opened && levels.reading.micMetering, "a microphone allowed while the panel is open is metered")
+        levels.stop()
+    }
+
+    /// The mic strip draws nothing under -60 dB, and still says what was measured.
+    @MainActor private static func aQuietRoomIsComparedAsMeasured() {
+        var r = LevelMonitor.Reading()
+        r.micHistory = [-70, -50]
+        r.micStats = Levels.MicStats(roomDB: -70, voiceDB: -50)
+        let first = LevelMonitor.moments - 2
+        check(LevelsCard.Spot.moment(first).words(r, cut: nil).hasSuffix("· the room"), "a moment as quiet as the room is the room")
     }
 
     static func run() -> Bool {
@@ -282,6 +318,8 @@ enum SelfTest {
         check(Levels.summary(output: boseOut, mic: nil, micMetering: false, outputBlocked: false)
               == "Full range: 48 kHz stereo. The mic meter starts when an app uses the mic.",
               "summary outside a call")
+        check(!Levels.summary(output: boseOut, mic: nil, micMetering: false, micInUse: true, outputBlocked: false).contains("starts when"),
+              "a mic in use without a level is not said to be waiting for an app")
 
         check(Levels.db(unit: Levels.unit(db: -18)) == -18 && Levels.db(unit: Levels.unit(db: -40, floor: -90), floor: -90) == -40,
               "a bar's height reads back as the loudness it was drawn from")
@@ -352,7 +390,11 @@ enum SelfTest {
         check(SettingsStore.load(suite) == custom, "settings round-trip")
         suite.removePersistentDomain(forName: "audio-doctor-selftest")
 
-        MainActor.assumeIsolated { slowSoundNeverHoldsTheApp() }
+        MainActor.assumeIsolated {
+            slowSoundNeverHoldsTheApp()
+            closingThePanelEndsTheMeters()
+            aQuietRoomIsComparedAsMeasured()
+        }
 
         // Text size: a measurement written as a bare number would not follow it. Read
         // from the sources, so it runs only on a Mac that has them.

@@ -280,8 +280,8 @@ final class MicStripView: MeterView {
         guard bounds.width > 0 else { return }
         let step = bounds.width / CGFloat(LevelMonitor.moments), first = LevelMonitor.moments - points.count
         let a = CGMutablePath(), b = CGMutablePath(), c = CGMutablePath()
-        for (i, v) in points.enumerated() {
-            let slot = first + i
+        for (i, db) in points.enumerated() {
+            let slot = first + i, v = Levels.unit(db: db)
             let h = max(1.5.pt, bounds.height * CGFloat(v)), w = max(1, step - 1.2)
             let bar = CGRect(x: CGFloat(slot) * step, y: 0, width: w, height: h)
             let into = pointed == slot ? c : v > (room ?? 0) + 0.06 ? b : a

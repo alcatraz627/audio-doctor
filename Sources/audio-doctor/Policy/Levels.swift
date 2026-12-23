@@ -102,7 +102,7 @@ enum Levels {
     }
 
     /// The one line under the card, saying what you hear and how clear the mic is.
-    static func summary(output: DeviceInfo?, mic: MicStats?, micMetering: Bool, outputBlocked: Bool) -> String {
+    static func summary(output: DeviceInfo?, mic: MicStats?, micMetering: Bool, micInUse: Bool = false, outputBlocked: Bool) -> String {
         var parts: [String] = []
         if outputBlocked {
             parts.append("Allow System Audio Recording to see what's playing.")
@@ -115,6 +115,8 @@ enum Levels {
             parts.append("Your voice is \(Int(mic.clearance.rounded())) dB above the room.")
         } else if micMetering {
             parts.append("Measuring your mic")
+        } else if micInUse {
+            parts.append("An app is using the mic. No level from it.")
         } else {
             parts.append("The mic meter starts when an app uses the mic.")
         }

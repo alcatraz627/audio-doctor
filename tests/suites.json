@@ -76,6 +76,13 @@
    "find": "return othersRecording ? id : nil",
    "replace": "return id",
    "suite": "self-test"
+  },
+  {
+   "name": "a mic allowed after the panel closed is not opened",
+   "file": "Sources/audio-doctor/Core/LevelMonitor.swift",
+   "find": "guard DispatchQueue.main.sync(execute: { MainActor.assumeIsolated { stillWanted() } }) else { return }",
+   "replace": "_ = stillWanted",
+   "suite": "self-test"
   }
  ]
 }

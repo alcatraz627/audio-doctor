@@ -1,5 +1,6 @@
 import Accelerate
 import AudioToolbox
+import AVFoundation
 import Combine
 import CoreAudio
 import Foundation
@@ -22,10 +23,12 @@ final class LevelMonitor: ObservableObject {
         var peakLeft: Float = 0, peakRight: Float = 0
         var bands: [Float] = Array(repeating: 0, count: Levels.bandCount)
         var mic: Float = 0, micPeak: Float = 0
-        /// Mic loudness over the last 30 s, oldest first, 0...1, one point for each `momentSeconds`.
+        /// Mic loudness over the last 30 s in dBFS, oldest first, one point for each `momentSeconds`.
         var micHistory: [Float] = []
         var micStats: Levels.MicStats?
         var micMetering = false
+        /// Another app is recording from the mic, whether or not it can be metered.
+        var micInUse = false
         /// The tap runs but has delivered only digital silence while apps play:
         /// almost always the System Audio Recording permission being off.
         var outputBlocked = false
@@ -37,9 +40,10 @@ final class LevelMonitor: ObservableObject {
             r.bands = Levels.bandEdges().dropLast().map { f in
                 Float(max(0.08, exp(-pow(log(f / 900), 2) / 3.2) * 0.95 + (f > 3000 && f < 9000 ? 0.22 : 0)))
             }
-            r.micHistory = (0..<moments).map { i in Float(0.15 + 0.55 * abs(sin(Double(i) / 4) * sin(Double(i) / 11))) }
+            r.micHistory = (0..<moments).map { i in Float(-51 + 33 * abs(sin(Double(i) / 4) * sin(Double(i) / 11))) }
             r.micStats = Levels.MicStats(roomDB: -48, voiceDB: -23)
             r.micMetering = true
+            r.micInUse = true
             r.outputRunning = true
             return r
         }()
@@ -47,11 +51,11 @@ final class LevelMonitor: ObservableObject {
 
     /// The slow part of a reading: what the card says in words.
     struct Facts: Equatable {
-        var micMetering = false, outputBlocked = false
+        var micMetering = false, micInUse = false, outputBlocked = false
         var micStats: Levels.MicStats?
 
         init(_ r: Reading = Reading()) {
-            (micMetering, outputBlocked) = (r.micMetering, r.outputBlocked)
+            (micMetering, micInUse, outputBlocked) = (r.micMetering, r.micInUse, r.outputBlocked)
             micStats = r.micStats.map { .init(roomDB: $0.roomDB.rounded(), voiceDB: $0.voiceDB.rounded()) }
         }
     }
@@ -72,11 +76,15 @@ final class LevelMonitor: ObservableObject {
     /// The devices last asked for, even if opening one failed, so a refused
     /// tap isn't retried on every refresh.
     private var outputDeviceID: UInt32?, micDeviceID: UInt32?
-    /// Opening either one waits for as long as macOS has a permission question
-    /// on screen, so it happens here and never holds up the app.
-    private let opener = DispatchQueue(label: "audio-doctor.levels.open", qos: .userInitiated)
-    /// Opens the output; the self-test puts a slow one here.
+    /// Where each one is opened and closed. Opening waits for as long as macOS has a
+    /// permission question on screen: that never holds up the app, and with a queue
+    /// each, it never keeps the other one running after the panel has closed.
+    private let outputQueue = DispatchQueue(label: "audio-doctor.levels.output.open", qos: .userInitiated)
+    private let micQueue = DispatchQueue(label: "audio-doctor.levels.mic.open", qos: .userInitiated)
+    /// The real devices; the self-test puts slow ones here.
     var openOutput: @Sendable (String?, @escaping OutputSink) -> LevelSource? = { OutputTap.start(outputUID: $0, sink: $1) }
+    var openMic: @Sendable (UInt32, @escaping @Sendable (Float) -> Void) -> LevelSource? = { MicReader.start(deviceID: $0, sink: $1) }
+    var micAllowed: @Sendable () -> Bool = { MicReader.allowed() }
     private var silentSince: Date?
 
     init(model: DoctorModel) {
@@ -139,27 +147,32 @@ final class LevelMonitor: ObservableObject {
         subscription = nil
         settleTimer?.invalidate()
         settleTimer = nil
-        close(&output)
-        close(&mic)
+        close(&output, on: outputQueue)
+        close(&mic, on: micQueue)
         outputDeviceID = nil
         micDeviceID = nil
         silentSince = nil
         show(Reading())
     }
 
-    private func close(_ source: inout LevelSource?) {
+    private func close(_ source: inout LevelSource?, on queue: DispatchQueue) {
         guard let old = source else { return }
         source = nil
-        opener.async { old.stop() }
+        queue.async { old.stop() }
     }
 
     /// Opens a source out of the way, and hands it over only if it is still wanted.
-    private func open(_ make: @escaping @Sendable () -> LevelSource?, stillWanted: @escaping @MainActor () -> Bool, then: @escaping @MainActor (LevelSource?) -> Void) {
-        opener.async { [opener] in
-            let made = make()
+    /// `allowed` may wait for the person to answer, so what is wanted is asked again
+    /// after it: a headset mic opened for a moment is enough to force call mode.
+    private func open(on queue: DispatchQueue, allowed: @escaping @Sendable () -> Bool = { true }, _ make: @escaping @Sendable () -> LevelSource?,
+                      stillWanted: @escaping @MainActor () -> Bool, then: @escaping @MainActor (LevelSource?) -> Void) {
+        queue.async {
+            let may = allowed()
+            guard DispatchQueue.main.sync(execute: { MainActor.assumeIsolated { stillWanted() } }) else { return }
+            let made = may ? make() : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if stillWanted() { then(made) } else if let made { opener.async { made.stop() } }
+                    if stillWanted() { then(made) } else if let made { queue.async { made.stop() } }
                 }
             }
         }
@@ -170,12 +183,12 @@ final class LevelMonitor: ObservableObject {
     private func follow(_ snap: AudioSnapshot) {
         var r = reading
         if outputDeviceID != snap.defaultOutputID {
-            close(&output)
+            close(&output, on: outputQueue)
             let id = snap.defaultOutputID, uid = snap.current(.output)?.uid, make = openOutput
             outputDeviceID = id
             r.outputRunning = false
             // Readings arrive on the audio thread; hop to main before touching state.
-            open({ [weak self] in
+            open(on: outputQueue, { [weak self] in
                 make(uid) { l, r, bands, silent in
                     DispatchQueue.main.async { MainActor.assumeIsolated { self?.took(left: l, right: r, bands: bands, silent: silent) } }
                 }
@@ -189,15 +202,16 @@ final class LevelMonitor: ObservableObject {
         }
         let wanted = Levels.micToMeter(snap)
         if micDeviceID != wanted {
-            close(&mic)
+            close(&mic, on: micQueue)
             micDeviceID = wanted
+            r.micInUse = wanted != nil
             r.micMetering = false
             r.micHistory = []
             r.micStats = nil
             (r.mic, r.micPeak) = (0, 0)
             micBlocks = []
             sinceMoment = 0
-            if let id = wanted { openMic(id, again: true) }
+            if let id = wanted { startMic(id, again: true) }
         }
         // Silence only counts against permission while some app is playing.
         let playing = snap.clients.contains { $0.isPlaying && $0.isNotable }
@@ -205,9 +219,9 @@ final class LevelMonitor: ObservableObject {
         show(r)
     }
 
-    private func openMic(_ id: UInt32, again: Bool) {
-        open({ [weak self] in
-            MicReader.start(deviceID: id) { blockDB in
+    private func startMic(_ id: UInt32, again: Bool) {
+        open(on: micQueue, allowed: micAllowed, { [weak self, openMic] in
+            openMic(id) { blockDB in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.took(micDB: blockDB) } }
             }
         }, stillWanted: { [weak self] in self?.subscription != nil && self?.micDeviceID == id && self?.mic == nil }) { [weak self] made in
@@ -221,7 +235,7 @@ final class LevelMonitor: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, self.subscription != nil, self.micDeviceID == id, self.mic == nil else { return }
-                    self.openMic(id, again: false)
+                    self.startMic(id, again: false)
                 }
             }
         }
@@ -288,7 +302,7 @@ final class LevelMonitor: ObservableObject {
         sinceMoment += 1
         if sinceMoment == Self.blocksPerMoment {
             sinceMoment = 0
-            r.micHistory.append(Levels.unit(db: micBlocks.suffix(Self.blocksPerMoment).max() ?? -120))
+            r.micHistory.append(micBlocks.suffix(Self.blocksPerMoment).max() ?? -120)
             if r.micHistory.count > Self.moments { r.micHistory.removeFirst() }
             r.micStats = Levels.micStats(blockDBs: micBlocks)
         }
@@ -470,6 +484,16 @@ private final class MicReader: LevelSource, @unchecked Sendable {
     private var sum: Float = 0, count = 0
 
     private init(deviceID: UInt32) { self.deviceID = deviceID }
+
+    /// Whether macOS lets the app use a mic. Waits for the answer when it has to ask.
+    static func allowed() -> Bool {
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            let answered = DispatchSemaphore(value: 0)
+            AVCaptureDevice.requestAccess(for: .audio) { _ in answered.signal() }
+            answered.wait()
+        }
+        return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    }
 
     static func start(deviceID: UInt32, sink: @escaping @Sendable (Float) -> Void) -> MicReader? {
         let me = MicReader(deviceID: deviceID)
