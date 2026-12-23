@@ -528,6 +528,12 @@ enum SelfTest {
                   "pointing at a speaker lights its app and that app's mic, and nothing else")
             check(g.route(through: "gone") == nil && g.words(for: "gone") == nil, "a box that has left lights nothing")
             check(g.words(for: "app-7") == "MacBook Pro Microphone  →  Zoom  →  Big Bose", "an app's route reads from mic to speaker")
+            var meters = desk
+            meters.clients = [ClientInfo(pid: 9, bundleID: nil, name: "Sound test", outputDeviceIDs: [1], inputDeviceIDs: [], isPlaying: true, isRecording: true, isSelf: true)]
+            let idle = GraphLayout(meters, settings: s, compact: true)
+            meters.isTesting = true
+            check(idle.middle.map(\.id) == ["hub"] && GraphLayout(meters, settings: s, compact: true).middle.map(\.title) == ["Sound test"],
+                  "the app's own meters are not shown as an app using sound, and a sound test is")
             desk.clients = (1...6).map { (i: Int32) -> ClientInfo in
                 ClientInfo(pid: i, bundleID: nil, name: "App \(i)", outputDeviceIDs: [1], inputDeviceIDs: [], isPlaying: true, isRecording: false)
             }

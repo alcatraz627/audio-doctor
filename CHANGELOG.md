@@ -2,6 +2,13 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
+## 0.5.1 (2026-12-24)
+
+### Fixed
+- Opening the panel no longer shows Audio Doctor as an app using your mic. That was its own level meter. A
+  sound test still shows, as Sound test.
+- The hover card names System sounds under Playing when the picture above it does.
+
 ## 0.5.0 (2026-12-24)
 
 ### Added

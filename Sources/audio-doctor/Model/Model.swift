@@ -121,11 +121,14 @@ struct AudioSnapshot {
     /// `clients` means "unknown", not "nobody", and nothing may act on it.
     var clientsAvailable = true
     var takenAt = Date.distantPast
+    /// A sound test is running, so Audio Doctor's own use of sound is worth showing. At any other
+    /// time that is only its level meters listening in.
+    var isTesting = false
 
     /// The same devices, defaults and apps, whenever each was read.
     func sameContent(as o: AudioSnapshot) -> Bool {
         devices == o.devices && defaultOutputID == o.defaultOutputID && defaultInputID == o.defaultInputID
-            && clients == o.clients && clientsAvailable == o.clientsAvailable
+            && clients == o.clients && clientsAvailable == o.clientsAvailable && isTesting == o.isTesting
     }
 
     /// Is anything recording anywhere? A running mic counts even with no

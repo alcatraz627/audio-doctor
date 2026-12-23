@@ -99,6 +99,8 @@ struct GraphLayout {
 
     @MainActor
     init(_ s: AudioSnapshot, settings: DoctorSettings, compact: Bool) {
+        var s = s
+        if !s.isTesting { s.clients.removeAll(where: \.isSelf) }
         self.compact = compact
         appsKnown = s.clientsAvailable
         let used = Set(s.clients.flatMap { $0.outputDeviceIDs + $0.inputDeviceIDs })

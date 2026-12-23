@@ -77,7 +77,7 @@ final class AudioSystem: @unchecked Sendable {
                 ?? bundle?.split(separator: ".").last.map(String.init) ?? ""
             let isSystem = (bundle.map(Self.systemSoundBundles.contains) ?? false)
                 || procName.lowercased().contains("systemsound") || bundle?.lowercased().contains("systemsound") == true
-            let (key, name) = isSelf ? ("self", "Audio Doctor (test)")
+            let (key, name) = isSelf ? ("self", "Sound test")
                 : isSystem ? ("system", "System sounds")
                 : Self.appIdentity(pid: pid, bundleID: bundle)
             if let prev = byApp[key] {

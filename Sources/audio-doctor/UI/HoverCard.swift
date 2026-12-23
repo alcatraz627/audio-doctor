@@ -50,8 +50,8 @@ struct HoverCard: View {
             .fixedSize(horizontal: false, vertical: true)   // both tiles as tall as the taller one
 
             VStack(alignment: .leading, spacing: 3.pt) {
-                usageLine("Playing", model.snapshot.clients.filter { $0.isPlaying && $0.isNotable })
-                usageLine("Recording", model.snapshot.clients.filter { $0.isRecording && $0.isNotable })
+                usageLine("Playing", model.snapshot.clients.filter { $0.isPlaying && !$0.isSelf })
+                usageLine("Recording", model.snapshot.clients.filter { $0.isRecording && !$0.isSelf })
             }
 
             Divider().opacity(0.5)

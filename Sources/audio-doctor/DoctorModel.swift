@@ -263,6 +263,7 @@ final class DoctorModel: ObservableObject {
     /// The sound tester reports in here; healing holds still while it runs.
     func testerActive(_ active: Bool) {
         testActive = active
+        if snapshot.isTesting != active { snapshot.isTesting = active }
         if !active { suppressRestoreUntil = Date().addingTimeInterval(30) }
     }
 
@@ -372,6 +373,7 @@ final class DoctorModel: ObservableObject {
             heal(&snap, now: now)
         }
         readAt = snap.takenAt
+        snap.isTesting = testActive
         if isFirst || !snap.sameContent(as: snapshot) { snapshot = snap }
         readVolume(snap)
         recordHistory(snap, now: now)
