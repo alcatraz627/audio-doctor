@@ -74,7 +74,7 @@ struct DoctorView: View {
             content(at).id(at).transition(.opacity).finds(Self.search)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.14), value: at)
+        .animation(Motion.fast, value: at)
         .ignoresSafeArea(.container, edges: .top)
         // The window's backdrop is the system's translucent material; the
         // cards on it stay near-solid so their text reads on any wallpaper.
