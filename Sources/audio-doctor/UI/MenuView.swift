@@ -51,7 +51,7 @@ struct MenuView: View {
             StereoQuestion(model: model, tester: tester)
             TestProblem(tester: tester)
 
-            let shown = model.findings.filter { $0.severity >= .warn || $0.id == "callhold" || $0.id == "lost" || $0.busy }
+            let shown = model.findings.filter { $0.severity >= .warn || $0.id.hasPrefix("muted-") || $0.id == "callhold" || $0.id == "lost" || $0.busy }
             if !shown.isEmpty {
                 VStack(alignment: .leading, spacing: Theme.m) {
                     ForEach(shown.prefix(2)) { f in
@@ -161,7 +161,7 @@ struct Banner: View {
     }
 }
 
-/// "Healthy" / "2 issues" with a coloured dot, used in headers. Until the first read
+/// "Healthy", the one issue by name, or "2 issues", with a coloured dot, used in headers. Until the first read
 /// has landed it says "Checking", because no summary word is true yet.
 struct HealthLine: View {
     let findings: [Finding]
@@ -169,15 +169,12 @@ struct HealthLine: View {
 
     var body: some View {
         let worst = Diagnosis.worst(findings)
-        let issues = findings.filter { $0.severity >= .warn }.count
         HStack(spacing: 4.pt) {
             Circle().fill(checking ? Color.secondary.opacity(0.4) : worst.color).frame(width: 6.pt, height: 6.pt)
                 .shadow(color: checking ? .clear : worst.color.opacity(0.7), radius: 3)
                 .animation(Motion.slow, value: worst)
-            Text(checking ? "Checking"
-                 : issues == 0 ? (worst == .ok ? "Healthy" : "Working, see notes")
-                 : issues == 1 ? "1 issue" : "\(issues) issues")
-                .font(.system(size: 11.pt)).foregroundStyle(.secondary)
+            Text(checking ? "Checking" : Diagnosis.headline(findings))
+                .font(.system(size: 11.pt)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
         }
         .hint(checking ? nil : findings.first(where: { $0.severity == worst && worst > .ok })?.title
               ?? (worst == .ok ? "Audio looks healthy" : nil))

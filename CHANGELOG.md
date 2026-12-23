@@ -2,6 +2,13 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
+## Unreleased
+
+### Changed
+- The header names the one thing there is to know, such as "Mic pinned to Yeti", in place of "1 issue" or "Working, see notes".
+- A muted mic no longer colours the icon, and a call on the headset's own mic is amber. Red is for a headset that is stuck.
+- The hover card leaves out the lines that said nothing had happened.
+
 ## 0.4.0 (2026-12-23)
 
 ### Added

@@ -185,7 +185,6 @@ struct HeroCard: View {
 
     var body: some View {
         let worst = Diagnosis.worst(model.findings)
-        let issues = model.findings.filter { $0.severity >= .warn }.count
         let checking = !model.hasRead
         HStack(alignment: .center, spacing: Theme.l) {
             VStack(alignment: .leading, spacing: Theme.s) {
@@ -208,8 +207,8 @@ struct HeroCard: View {
                 .contentShape(Rectangle())
                 .onHover { if $0 { beat += 1 } }
                 .hint(checking ? nil : worst > .ok ? model.findings.first(where: { $0.severity == worst })?.title : "Audio looks healthy")
-                Text(checking ? "Checking" : issues == 0 ? (worst == .ok ? "Healthy" : "Working") : issues == 1 ? "1 issue" : "\(issues) issues")
-                    .font(Theme.title(20))
+                Text(checking ? "Checking" : Diagnosis.headline(model.findings))
+                    .font(Theme.title(20)).lineLimit(2).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
                 Text(model.observeOnly ? "Observe only" : model.isHealing ? "Auto-heal on" : "Auto-heal off")
                     .font(Theme.small).foregroundStyle(model.isHealing ? Color.secondary : Color.orange)
                 if model.slowRead && !model.readStuck {

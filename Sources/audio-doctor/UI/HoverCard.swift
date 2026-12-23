@@ -55,9 +55,10 @@ struct HoverCard: View {
             TimelineView(.periodic(from: .now, by: 5)) { tl in
                 VStack(alignment: .leading, spacing: 5.pt) {
                     RouteStrip(history: model.history, now: tl.date).frame(height: 7.pt)
-                    Text(RouteStory.lastMinutes(model.history, minutes: 5, now: tl.date))
-                        .font(.system(size: 10.5.pt)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Text(lastHealText).font(.system(size: 10.5.pt)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    // Nothing changed and nothing was fixed: the strip and the tiles already say it.
+                    ForEach([RouteStory.changes(model.history, minutes: 5, now: tl.date), lastHealText].compactMap { $0 }, id: \.self) { line in
+                    Text(line).font(.system(size: 10.5.pt)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
@@ -110,8 +111,8 @@ struct HoverCard: View {
         return f
     }()
 
-    private var lastHealText: String {
-        guard let h = model.lastHeal else { return "No automatic fixes since Audio Doctor started." }
+    private var lastHealText: String? {
+        guard let h = model.lastHeal else { return nil }
         let ago = Int(Date().timeIntervalSince(h.at))
         let when = ago < 60 ? "\(ago) s ago" : ago < 3600 ? "\(ago / 60) min ago" : "\(ago / 3600) h ago"
         return "Last fix \(when) (\(Self.clock.string(from: h.at))): \(h.text)"
@@ -183,6 +184,12 @@ struct RouteStrip: View {
 
 /// Turns recent history into one readable sentence.
 enum RouteStory {
+    /// The same sentence, only when the output changed in that time.
+    static func changes(_ history: [HistorySample], minutes: Double, now: Date = Date()) -> String? {
+        let s = lastMinutes(history, minutes: minutes, now: now)
+        return s.contains(" → ") ? s : nil
+    }
+
     static func lastMinutes(_ history: [HistorySample], minutes: Double, now: Date = Date()) -> String {
         let start = now.addingTimeInterval(-minutes * 60)
         guard let first = history.first else { return "No history yet." }

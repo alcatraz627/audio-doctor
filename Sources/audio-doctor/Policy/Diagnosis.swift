@@ -197,7 +197,8 @@ enum Diagnosis {
 
         for dev in [output, input].compactMap({ $0 }) where state.mutedIDs.contains(dev.id) {
             let cantUnmute = state.unmuteFailed.contains(dev.id)
-            out.append(Finding(id: "muted-\(dev.id)", severity: dev.direction == .input ? .warn : .info, title: "\(dev.name) is muted",
+            // Muting is somebody's choice, so it is named and never coloured.
+            out.append(Finding(id: "muted-\(dev.id)", severity: .info, title: "\(dev.name) is muted",
                                detail: cantUnmute ? "It can't be unmuted from here. Use the device's own button or Sound Settings."
                                    : "The \(dev.direction.rawValue) is muted at the system level.",
                                actions: cantUnmute ? [.openLink(.sound)] : [.unmute(dev)]))
@@ -239,7 +240,6 @@ enum Diagnosis {
     /// allows, and offer only actions that are safe for that cause.
     private static func callModeFinding(_ o: DeviceInfo, input: DeviceInfo?, snap: AudioSnapshot, state: DoctorState) -> Finding {
         let title = "\(o.name) is in call mode"
-        let explain = "Headsets drop to low-quality mono (\(o.formatLabel)) while their mic is open."
         if state.restoring.contains(o.id) {
             let step = state.restoreProgress[o.id] ?? "Disconnecting"
             return Finding(id: "callmode", severity: .info, title: "Reconnecting \(o.name)",
@@ -249,25 +249,26 @@ enum Diagnosis {
         if !recorders.isEmpty {
             let names = list(recorders.map(\.name))
             if let i = input, i.isSameHardware(as: o) {
-                return Finding(id: "callmode", severity: .bad, title: title,
-                               detail: "\(explain)\n\(names) \(recorders.count == 1 ? "is" : "are") recording from it as the system mic.",
+                // A call is running and the headset does what headsets do: amber. Red is for one that is stuck.
+                return Finding(id: "callmode", severity: .warn, title: title,
+                               detail: "\(names) \(recorders.count == 1 ? "is" : "are") using its mic.",
                                actions: [.moveMicOff(i)])
             }
             // The app picked the headset mic itself; only the app can let go.
             let app = recorders[0]
             var actions: [FixAction] = []
             if let b = app.bundleID { actions.append(.openApp(bundleID: b, name: app.name)) }
-            return Finding(id: "callmode", severity: .bad, title: title,
-                           detail: "\(explain)\n\(names) chose this mic. Change the microphone in that app.",
+            return Finding(id: "callmode", severity: .warn, title: title,
+                           detail: "\(names) chose its mic. Change the mic in that app.",
                            actions: actions)
         }
         if snap.headsetMicOpen(o) || snap.virtualInputRunning || !snap.clientsAvailable {
             return Finding(id: "callmode", severity: .bad, title: title,
-                           detail: "\(explain)\nSomething unnamed is recording, often Zoom or Teams. No reconnect until it stops.",
+                           detail: "An unnamed app is recording, often Zoom or Teams.",
                            actions: input.map { $0.isSameHardware(as: o) } == true ? [.moveMicOff(input!)] : [.openLink(.sound)])
         }
         return Finding(id: "callmode", severity: .bad, title: title,
-                       detail: "\(explain)\nNothing on this Mac is recording. It may be stuck, or in a call on another device.",
+                       detail: "No app here is recording. Stuck, or in a call on another device.",
                        actions: [.restoreStereo(o)])
     }
 
@@ -276,6 +277,12 @@ enum Diagnosis {
         guard let o = snap.current(.output) else { return "No output device." }
         let i = snap.current(.input)?.name ?? "no mic"
         return "Playing on \(o.name) (\(o.formatLabel)). Mic: \(i)."
+    }
+
+    /// The state in a few words: the one thing there is to know by its name, or how many there are.
+    static func headline(_ findings: [Finding]) -> String {
+        let worst = worst(findings), issues = findings.filter { $0.severity >= .warn }.count
+        return issues > 1 ? "\(issues) issues" : worst == .ok ? "Healthy" : findings.first { $0.severity == worst }?.title ?? "Healthy"
     }
 
     static func worst(_ findings: [Finding]) -> Severity {

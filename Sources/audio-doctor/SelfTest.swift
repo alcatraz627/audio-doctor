@@ -168,9 +168,14 @@ enum SelfTest {
         var f = Diagnosis.findings(callSnap, settings: s, state: DoctorState())
         check(f.first?.id == "callmode" && f.first?.actions.first == .moveMicOff(boseMic) && f.first?.detail.contains("Slack") == true,
               "call mode names Slack and offers another mic")
+        check(f.first?.severity == .warn && Diagnosis.headline(f) == "Big Bose is in call mode", "a call on the headset's own mic is amber, and the header names it")
         callSnap.clients = []
         f = Diagnosis.findings(callSnap, settings: s, state: DoctorState())
-        check(f.first?.actions.first == .restoreStereo(boseOutCall), "stuck call mode with no recorder offers reconnect")
+        check(f.first?.actions.first == .restoreStereo(boseOutCall) && f.first?.severity == .bad, "stuck call mode with no recorder is red and offers reconnect")
+        var mutedState = DoctorState()
+        mutedState.mutedIDs = [mbpMic.id]
+        let quiet = Diagnosis.findings(AudioSnapshot(devices: [mbpOut, mbpMic], defaultOutputID: 5, defaultInputID: 6, clients: []), settings: s, state: mutedState)
+        check(Diagnosis.worst(quiet) == .info && quiet.contains { $0.title.hasSuffix("is muted") }, "a muted mic is named and colours nothing")
 
         // A recorder Audio Doctor can't see must never be treated as "nobody recording".
         let boseMicLive = dev(2, "68-F2-1F-0F-66-0E:input", "Big Bose", .input, .bluetooth, ch: 1, rate: 16_000, running: true)
@@ -341,6 +346,8 @@ enum SelfTest {
         let story = RouteStory.lastMinutes([HistorySample(at: now.addingTimeInterval(-30), output: boseOut, input: mbpMic,
                                                           playing: [], recording: [])], minutes: 5, now: now)
         check(story.contains("steady on Big Bose") && story.hasPrefix("Since Audio Doctor started"), "steady history reads plainly")
+        check(RouteStory.changes([HistorySample(at: now.addingTimeInterval(-30), output: boseOut, input: mbpMic, playing: [], recording: [])], minutes: 5, now: now) == nil,
+              "the hover card has no line for a steady output")
 
         // Settings survive a save/load round trip
         let suite = UserDefaults(suiteName: "audio-doctor-selftest")!
