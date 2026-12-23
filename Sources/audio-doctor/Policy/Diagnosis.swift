@@ -2,7 +2,8 @@ import Foundation
 
 /// A one-click fix the app can offer next to a finding.
 enum FixAction: Equatable {
-    case moveMicOff(DeviceInfo)
+    /// Switch to this device by hand, which pins it unless it is the automatic choice.
+    case use(DeviceInfo)
     case restoreStereo(DeviceInfo)
     case reconnectPaired(name: String, address: String?)
     case resumeHealing(Direction)
@@ -20,7 +21,7 @@ enum FixAction: Equatable {
 
     var label: String {
         switch self {
-        case .moveMicOff: return "Use another mic"
+        case .use(let dev): return "Use \(dev.name)"
         case .restoreStereo: return "Reconnect headset"
         case .reconnectPaired: return "Reconnect"
         case .resumeHealing: return "Resume"
@@ -38,13 +39,30 @@ enum FixAction: Equatable {
         }
     }
 
+    /// The picture beside the words.
+    var symbol: String {
+        switch self {
+        case .use(let dev): return dev.direction == .output ? "speaker.wave.2" : "mic"
+        case .restoreStereo, .reconnectPaired: return "arrow.triangle.2.circlepath"
+        case .resumeHealing, .enable: return "play.fill"
+        case .holdHealing: return "pause.fill"
+        case .keepCurrent: return "pin"
+        case .clearOverride: return "arrow.uturn.backward"
+        case .fixNow: return "bandage"
+        case .unmute, .setVolume: return "speaker.wave.2"
+        case .addToList: return "plus"
+        case .openLink(let l): return l.symbol
+        case .openApp: return "arrow.up.forward.app"
+        case .dismiss: return "xmark"
+        }
+    }
+
     /// Extra words on hover, for actions with a side effect worth knowing.
     var help: String? {
         switch self {
         case .restoreStereo: return "Reconnects the headset; audio drops about 2 s"
         case .keepCurrent: return "Pin the device it keeps switching to"
         case .holdHealing: return "Stop correcting until you press Resume"
-        case .moveMicOff: return "Switch to another mic to keep the headset in stereo"
         default: return nil
         }
     }
@@ -114,8 +132,8 @@ enum Diagnosis {
                                actions: [.enable]))
         }
         if state.heldForCall {
-            out.append(Finding(id: "callhold", severity: .info, title: "Waiting for your call to end",
-                               detail: "Audio Doctor started while something was recording, so it won't move devices mid-call.",
+            out.append(Finding(id: "callhold", severity: .info, title: "Waiting for recording to end",
+                               detail: "Something was recording when Audio Doctor started. Devices stay put until it stops.",
                                actions: [.fixNow]))
         }
         if state.secondInstance {
@@ -123,8 +141,8 @@ enum Diagnosis {
                                detail: "Two copies will fight over your devices. Quit one of them."))
         }
         if !snap.clientsAvailable {
-            out.append(Finding(id: "noclients", severity: .warn, title: "Can't see which apps use audio",
-                               detail: "Automatic reconnects are off, and the flow view may look idle."))
+            out.append(Finding(id: "noclients", severity: .warn, title: Self.appsUnknown,
+                               detail: "macOS isn't reporting which apps use audio. Automatic reconnects are off."))
         }
         if state.bluetoothDenied {
             out.append(Finding(id: "btdenied", severity: .warn, title: "No Bluetooth access",
@@ -132,15 +150,28 @@ enum Diagnosis {
                                actions: [.openLink(.bluetoothPrivacy)]))
         }
 
-        if output == nil {
-            out.append(Finding(id: "noout", severity: .bad, title: "No output device",
-                               detail: "macOS has nothing selected to play sound on. Connect a device or pick one in Sound Settings.",
-                               actions: [.openLink(.sound)]))
+        // A device that is here and only isn't picked is one press away. With nothing here at all, one finding says so.
+        func another(_ d: Direction, avoiding headset: DeviceInfo? = nil) -> DeviceInfo? {
+            Healer.alternative(d, devices: snap.devices, settings: settings, activeOutput: output, avoiding: headset, blocked: Set(state.refused.keys))
         }
-        if input == nil {
-            out.append(Finding(id: "nomic", severity: .warn, title: "No microphone",
-                               detail: "There's nothing to record from. Connect a mic, or open the lid if the Mac is closed.",
+        let spare = (out: output == nil ? another(.output) : nil, mic: input == nil ? another(.input) : nil)
+        if output == nil, input == nil, spare.out == nil, spare.mic == nil {
+            out.append(Finding(id: "nodevices", severity: .bad, title: "No output or microphone",
+                               detail: "For sound, connect speakers or headphones.\nFor a mic, connect one, or open the lid if the Mac is closed.",
                                actions: [.openLink(.sound)]))
+        } else {
+            if output == nil {
+                out.append(Finding(id: "noout", severity: .bad, title: "No output device",
+                                   detail: spare.out == nil ? "Connect speakers or headphones."
+                                       : "macOS has nothing selected to play sound on.",
+                                   actions: spare.out.map { [.use($0)] } ?? [.openLink(.sound)]))
+            }
+            if input == nil {
+                out.append(Finding(id: "nomic", severity: .warn, title: "No microphone",
+                                   detail: spare.mic == nil ? "Connect a mic, or open the lid if the Mac is closed."
+                                       : "macOS has no mic selected.",
+                                   actions: spare.mic.map { [.use($0)] } ?? [.openLink(.sound)]))
+            }
         }
 
         if let lost = state.lostAfterRestore, let step = state.lostProgress {
@@ -153,11 +184,13 @@ enum Diagnosis {
         }
 
         if let o = output, o.isInCallMode {
-            out.append(callModeFinding(o, input: input, snap: snap, state: state))
+            out.append(callModeFinding(o, input: input, otherMic: another(.input, avoiding: o), snap: snap, state: state))
         } else if let o = output, let i = input, o.transport.isBluetooth, i.isSameHardware(as: o) {
+            let mic = another(.input, avoiding: o)
             out.append(Finding(id: "btmic", severity: .warn, title: "Mic is set to \(i.name)",
-                               detail: "When an app opens this mic, \(o.name) drops to call quality. Another mic keeps it in stereo.",
-                               actions: [.moveMicOff(i)]))
+                               detail: "When an app opens this mic, \(o.name) drops to call quality. "
+                                   + (mic == nil ? Self.noOtherMic : "Another mic keeps it in stereo."),
+                               actions: [mic.map { .use($0) } ?? .openLink(.sound)]))
         }
         for dev in state.gaveUpOn {
             out.append(Finding(id: "gaveup-\(dev.id)", severity: .warn, title: "Reconnecting didn't fix \(dev.name)",
@@ -238,34 +271,42 @@ enum Diagnosis {
 
     /// The headset is in call mode: say why as precisely as the evidence
     /// allows, and offer only actions that are safe for that cause.
-    private static func callModeFinding(_ o: DeviceInfo, input: DeviceInfo?, snap: AudioSnapshot, state: DoctorState) -> Finding {
+    private static func callModeFinding(_ o: DeviceInfo, input: DeviceInfo?, otherMic: DeviceInfo?, snap: AudioSnapshot,
+                                        state: DoctorState) -> Finding {
         let title = "\(o.name) is in call mode"
         if state.restoring.contains(o.id) {
             let step = state.restoreProgress[o.id] ?? "Disconnecting"
             return Finding(id: "callmode", severity: .info, title: "Reconnecting \(o.name)",
                            detail: "\(step). Audio drops while it reconnects, and it can take up to a minute.", busy: true)
         }
+        // Only a mic that is here is offered by name.
+        let onHeadset = input?.isSameHardware(as: o) == true
+        let way: [FixAction] = [onHeadset ? otherMic.map { .use($0) } ?? .openLink(.sound) : .openLink(.sound)]
+        let lack = onHeadset && otherMic == nil ? " " + Self.noOtherMic : ""
+        // A mic in use puts any headset in call mode: amber. Red is for one that is stuck there.
         let recorders = snap.recorders(onHardwareOf: o).filter { !$0.isSelf }
         if !recorders.isEmpty {
             let names = list(recorders.map(\.name))
-            if let i = input, i.isSameHardware(as: o) {
-                // A call is running and the headset does what headsets do: amber. Red is for one that is stuck.
+            if onHeadset {
                 return Finding(id: "callmode", severity: .warn, title: title,
-                               detail: "\(names) \(recorders.count == 1 ? "is" : "are") using its mic.",
-                               actions: [.moveMicOff(i)])
+                               detail: "\(names) \(recorders.count == 1 ? "is" : "are") using the headset mic.\(lack)", actions: way)
             }
             // The app picked the headset mic itself; only the app can let go.
             let app = recorders[0]
             var actions: [FixAction] = []
             if let b = app.bundleID { actions.append(.openApp(bundleID: b, name: app.name)) }
             return Finding(id: "callmode", severity: .warn, title: title,
-                           detail: "\(names) chose its mic. Change the mic in that app.",
+                           detail: "\(names) chose the headset mic. Change the mic in that app.",
                            actions: actions)
         }
-        if snap.headsetMicOpen(o) || snap.virtualInputRunning || !snap.clientsAvailable {
-            return Finding(id: "callmode", severity: .bad, title: title,
-                           detail: "An unnamed app is recording, often Zoom or Teams.",
-                           actions: input.map { $0.isSameHardware(as: o) } == true ? [.moveMicOff(input!)] : [.openLink(.sound)])
+        if snap.recorders(onHardwareOf: o).contains(where: \.isSelf) {
+            return Finding(id: "callmode", severity: .warn, title: title, detail: "The sound test is using the headset mic.")
+        }
+        if snap.callState(o) != .stuck {
+            let seen = snap.headsetMicOpen(o) || snap.virtualInputRunning
+            return Finding(id: "callmode", severity: .warn, title: title,
+                           detail: (seen ? "An unnamed app is recording, often Zoom or Teams." : "macOS isn't reporting which app causes it.") + lack,
+                           actions: way)
         }
         return Finding(id: "callmode", severity: .bad, title: title,
                        detail: "No app here is recording. Stuck, or in a call on another device.",
@@ -284,6 +325,12 @@ enum Diagnosis {
         let worst = worst(findings), issues = findings.filter { $0.severity >= .warn }.count
         return issues > 1 ? "\(issues) issues" : worst == .ok ? "Healthy" : findings.first { $0.severity == worst }?.title ?? "Healthy"
     }
+
+    /// Whether the headline already says this finding's title, so what stands under it can go straight to the cause.
+    static func isNamed(_ f: Finding, in findings: [Finding]) -> Bool { headline(findings) == f.title }
+
+    static let appsUnknown = "App activity unavailable"
+    static let noOtherMic = "No other mic to switch to."
 
     static func worst(_ findings: [Finding]) -> Severity {
         findings.map(\.severity).max() ?? .ok

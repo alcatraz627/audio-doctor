@@ -82,13 +82,87 @@ enum SelfTest {
         levels.stop()
     }
 
+    /// The same call mode, as a call and left over: in the finding, the route, the timeline.
+    @MainActor private static func aCallIsAmberAndAStuckHeadsetRed() {
+        for (scene, state, level) in [(DoctorModel.Scene.call, AudioSnapshot.CallState.call, Severity.warn), (.stuck, .stuck, .bad)] {
+            let s = scene.snapshot, found = Diagnosis.findings(s, settings: scene.settings, state: DoctorState()).first { $0.id == "callmode" }
+            check(s.callState(boseOutCall) == state && found?.severity == level, "call mode is \(state) in the diagnosis")
+            let g = GraphLayout(s, settings: scene.settings, compact: true), edges = g.placed(in: CGSize(width: 300, height: 80)).edges
+            check(g.speakers.first?.call == state && !edges.isEmpty && edges.allSatisfy { $0.kind == (state == .stuck ? .stuck : .call) }, "and in the route")
+            let bar = TimelineLane.build(scene.history, scale: TimeScale(end: Date(), minutes: 10), most: 0)[0].bars.last
+            check(bar?.striped == true && bar?.color == state.color, "and in the timeline")
+        }
+        check(DoctorModel.Scene.call.snapshot.callState(boseMic) == .call && DoctorModel.Scene.stuck.snapshot.callState(boseMic) == nil, "a headset mic nothing records from is in no call")
+        var unread = DoctorModel.Scene.stuck.snapshot
+        unread.clientsAvailable = false
+        check(unread.callState(boseOutCall) == .call, "a headset is not called stuck when the apps can't be seen")
+    }
+
+    /// An app can record from another mic than the Mac's own.
+    @MainActor private static func eachAppIsNamedWithTheMicItUses() {
+        let before = AudioSnapshot(devices: [boseOut, boseMic, mbpMic], defaultOutputID: 1, defaultInputID: 6)
+        var after = before
+        after.clients = [ClientInfo(pid: 7, bundleID: nil, name: "Chrome", outputDeviceIDs: [], inputDeviceIDs: [2], isPlaying: false, isRecording: true)]
+        check(DoctorModel.appChanges(from: before, to: after) == [.startedRecording("Chrome", from: "Big Bose")], "the log names the mic an app opened, not the Mac's own")
+        let now = Date(), scale = TimeScale(end: now, minutes: 10)
+        let mic = TimelineLane.build([HistorySample(after, at: now.addingTimeInterval(-60))], scale: scale, most: 0)[1].bars
+        check(mic.map(\.name) == ["Big Bose"] && mic.allSatisfy(\.striped), "and so does the timeline")
+        after.clients = [ClientInfo(pid: 7, bundleID: nil, name: "Chrome", outputDeviceIDs: [1], inputDeviceIDs: [6], isPlaying: true, isRecording: true)]
+        let both = TimelineLane.build([HistorySample(after, at: now.addingTimeInterval(-60))], scale: scale, most: 5)
+        check(both[1].bars.allSatisfy { !$0.striped } && both[2].bars.map(\.name) == ["recording and playing"], "playing while recording is not called a call")
+    }
+
+    /// macOS failing to list the apps is told apart from no app using sound.
+    @MainActor private static func anUnreadableListIsNotNobody() {
+        check(AudioSystem.processes(of: 0xFFFF_FFF0) == nil, "a list that can't be read is not an empty one")
+        let known = DoctorModel.Scene.music.snapshot, unread = DoctorModel.Scene.unread.snapshot
+        check(DoctorModel.appChanges(from: known, to: unread).isEmpty && DoctorModel.appChanges(from: unread, to: known).isEmpty,
+              "a read that saw no apps says nothing about them starting or stopping")
+        let g = GraphLayout(unread, settings: .defaults, compact: false)
+        check(g.middle.first?.subtitle == "unavailable" && g.words(for: "spk-\(boseOut.id)")?.hasSuffix("unavailable") == true, "the route says it can't tell, not idle or silent")
+        let now = Date(), then = [HistorySample(unread, at: now.addingTimeInterval(-60))]
+        check(ActivityTimeline.describe(at: now, in: then, scale: TimeScale(end: now, minutes: 10)).hasSuffix("unavailable"), "and so does the timeline")
+        check(Diagnosis.headline(Diagnosis.findings(unread, settings: .defaults, state: DoctorState())) == Diagnosis.appsUnknown, "and the headline is not Healthy")
+    }
+
+    /// An output meter that could not be opened says so, and Retry asks again.
+    @MainActor private static func aMeterThatFailedIsNotLive() {
+        final class Fake: LevelSource, @unchecked Sendable { func stop() {} }
+        final class Tries: @unchecked Sendable { var n = 0 }
+        let tries = Tries(), model = DoctorModel(observeOnly: true)
+        model.poseForCapture(.music)
+        let levels = LevelMonitor(model: model)
+        levels.openOutput = { _, _ in tries.n += 1; return tries.n == 1 ? nil : Fake() }
+        levels.start()
+        check(levels.facts.output == .starting, "a meter still being opened is not live")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check(levels.facts.output == .unavailable && LevelsCard.Spot.left.words(levels.reading, cut: nil) == "left not measured", "a meter that failed is unavailable, not silent")
+        levels.retryOutput()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check(levels.facts.output == .live && tries.n == 2, "Retry opens it again")
+        levels.stop()
+    }
+
+    /// A button is there only for something that can be done, and says what.
+    @MainActor private static func aFixNamesWhatItWillDo() {
+        var call = DoctorModel.Scene.call.snapshot
+        func fixes(_ s: AudioSnapshot, _ id: String) -> [FixAction]? { Diagnosis.findings(s, settings: .defaults, state: DoctorState()).first { $0.id == id }?.actions }
+        check(fixes(call, "callmode") == [.use(mbpMic)], "the button names the mic it will switch to")
+        call.devices.removeAll { $0.id == mbpMic.id }
+        check(fixes(call, "callmode") == [.openLink(.sound)], "with only a hidden mic left, no switch is offered")
+        let none = Diagnosis.findings(AudioSnapshot(), settings: .defaults, state: DoctorState())
+        check(none.map(\.id) == ["nodevices"] && none[0].actions == [.openLink(.sound)], "with nothing connected there is one finding and one button")
+        let unpicked = AudioSnapshot(devices: [mbpOut, mbpMic])
+        check(fixes(unpicked, "noout") == [.use(mbpOut)] && fixes(unpicked, "nomic") == [.use(mbpMic)], "a device that is here and not picked is one press away")
+    }
+
     /// The mic strip draws nothing under -60 dB, and still says what was measured.
     @MainActor private static func aQuietRoomIsComparedAsMeasured() {
         var r = LevelMonitor.Reading()
         r.micHistory = [-70, -50]
-        r.micStats = Levels.MicStats(roomDB: -70, voiceDB: -50)
+        r.micStats = Levels.MicStats(floorDB: -70, loudDB: -50)
         let first = LevelMonitor.moments - 2
-        check(LevelsCard.Spot.moment(first).words(r, cut: nil).hasSuffix("· the room"), "a moment as quiet as the room is the room")
+        check(LevelsCard.Spot.moment(first).words(r, cut: nil).hasSuffix("· noise floor"), "a moment as quiet as the noise floor is the noise floor")
     }
 
     /// A widget stays on the desktop as it was drawn while devices come and go.
@@ -261,6 +335,31 @@ enum SelfTest {
         check(!dev(9, "x", "USB", .output, .usb, ch: 1, rate: 16_000).isInCallMode, "16 kHz USB is not call mode")
         check(boseMic.isSameHardware(as: boseOut) && !mbpMic.isSameHardware(as: boseOut), "headset sides pair up")
 
+        // Hiding: one side of a device that has two
+        let holeOut = dev(20, "BlackHole2ch_UID", "BlackHole 2ch", .output, .virtual, ch: 2, rate: 48_000)
+        let holeIn = dev(20, "BlackHole2ch_UID", "BlackHole 2ch", .input, .virtual, ch: 2, rate: 48_000)
+        var hides = s
+        hides.setHidden(holeOut, true, among: [holeOut, holeIn])
+        check(hides.isHidden(holeOut) && !hides.isHidden(holeIn), "hiding the output leaves the input of the same device shown")
+        let older = #"{"enabled":true,"outputOrder":[],"inputOrder":[],"hidden":[{"name":"BlackHole 2ch"}],"avoidCallMode":true,"autoRestoreStereo":true,"respectManualSwitches":true,"alertsFollowOutput":true}"#
+        if var kept = try? JSONDecoder().decode(DoctorSettings.self, from: Data(older.utf8)) {
+            check(kept.isHidden(holeOut) && kept.isHidden(holeIn), "an entry saved before sides were told apart still hides both")
+            kept.setHidden(holeOut, false, among: [holeOut, holeIn])
+            check(!kept.isHidden(holeOut) && kept.isHidden(holeIn), "showing one side of it keeps the other hidden")
+        } else {
+            check(false, "settings saved by an older version load")
+        }
+
+        // Standing: what a row says about itself is what the policy did
+        func standing(_ d: DeviceInfo, _ devices: [DeviceInfo], current: DeviceInfo, pin: DeviceRef? = nil) -> String? {
+            Healer.standing(d, devices: devices, current: current, settings: micFirstOn(), override: pin, activeOutput: boseOut, healing: true)
+        }
+        check(standing(boseMic, [boseMic, mbpMic], current: mbpMic) == "Skipped for stereo", "a headset mic passed over for stereo says so")
+        check(standing(boseMic, [boseMic], current: boseMic) == "No other listed mic" && standing(boseMic, [boseMic, mbpMic], current: boseMic, pin: DeviceRef(boseMic)) == "Pinned",
+              "the mic in use is never called skipped")
+        check(Healer.standing(boseMic, devices: [boseMic, mbpMic], current: mbpMic, settings: s, override: nil, activeOutput: boseOut, healing: true) == nil,
+              "a mic that is lower on the list anyway was not skipped for stereo")
+
         // The command line
         check(Flags.read(["--help"]) == .help && Flags.read(["--bogus"]) == .wrong("unknown: --bogus"), "help and an unknown flag never start the app")
         check(Flags.read(["--capture"]) == .wrong("--capture needs <dir>") && Flags.read(["--rehearse", "/tmp"]) == .wrong("--rehearse needs <steps>"),
@@ -274,8 +373,8 @@ enum SelfTest {
         var callSnap = AudioSnapshot(devices: [boseOutCall, boseMic, mbpOut, mbpMic],
                                      defaultOutputID: 1, defaultInputID: 2, clients: [slack])
         var f = Diagnosis.findings(callSnap, settings: s, state: DoctorState())
-        check(f.first?.id == "callmode" && f.first?.actions.first == .moveMicOff(boseMic) && f.first?.detail.contains("Slack") == true,
-              "call mode names Slack and offers another mic")
+        check(f.first?.id == "callmode" && f.first?.actions.first == .use(mbpMic) && f.first?.detail.contains("Slack") == true,
+              "call mode names Slack and offers the mic it would move to")
         check(f.first?.severity == .warn && Diagnosis.headline(f) == "Big Bose is in call mode", "a call on the headset's own mic is amber, and the header names it")
         callSnap.clients = []
         f = Diagnosis.findings(callSnap, settings: s, state: DoctorState())
@@ -378,8 +477,8 @@ enum SelfTest {
               "-60 dB is an empty bar, 0 dB a full one")
         check(Levels.micStats(blockDBs: Array(repeating: -40, count: 59)) == nil, "under 3 s of mic, no verdict yet")
         let blocks = Array(repeating: Float(-70), count: 50) + Array(repeating: Float(-25), count: 50)
-        check(Levels.micStats(blockDBs: blocks).map { abs($0.clearance - 45) < 0.01 } == true,
-              "voice 45 dB over a quiet room reads as 45 dB")
+        check(Levels.micStats(blockDBs: blocks).map { abs($0.range - 45) < 0.01 } == true,
+              "loud and quiet blocks 45 dB apart read as a range of 45 dB")
         check(Levels.cutBand(outputRate: 16_000).map { abs(Levels.bandEdges()[$0] - 8000) < 1500 } == true,
               "a 16 kHz call link cuts the spectrum near 8 kHz")
         check(Levels.cutBand(outputRate: 48_000) == nil, "48 kHz output carries the whole range")
@@ -389,13 +488,9 @@ enum SelfTest {
         let loudest = bars.firstIndex(of: bars.max()!)!
         check(Levels.bandEdges()[loudest] <= 1000 && Levels.bandEdges()[loudest + 1] >= 950,
               "a 1 kHz tone lights the bar around 1 kHz")
-        check(Levels.summary(output: boseOutCall, mic: Levels.MicStats(roomDB: -71, voiceDB: -23), micMetering: true,
-                             outputBlocked: false) == "You hear up to 8 kHz, so voices lose their s, f and t. Your voice is 48 dB above the room.",
-              "summary in a call says what's lost and how clear the mic is")
-        check(Levels.summary(output: boseOut, mic: nil, micMetering: false, outputBlocked: false)
-              == "Full range: 48 kHz stereo. The mic meter starts when an app uses the mic.",
-              "summary outside a call")
-        check(!Levels.summary(output: boseOut, mic: nil, micMetering: false, micInUse: true, outputBlocked: false).contains("starts when"),
+        check(Levels.bandwidth(boseOutCall) == "above 8 kHz unavailable" && Levels.bandwidth(boseOut) == "up to 20 kHz",
+              "the spectrum says what the format lets through")
+        check(!Levels.summary(mic: nil, micMetering: false, micInUse: true).contains("starts when"),
               "a mic in use without a level is not said to be waiting for an app")
         check(AudioSystem.usable(.nan) == nil && AudioSystem.usable(.infinity) == nil && AudioSystem.usable(1e30) == 1 && AudioSystem.usable(0.4) == 0.4,
               "a volume that is no number is no volume")
@@ -486,6 +581,11 @@ enum SelfTest {
         suite.removePersistentDomain(forName: "audio-doctor-selftest")
 
         MainActor.assumeIsolated {
+            aCallIsAmberAndAStuckHeadsetRed()
+            eachAppIsNamedWithTheMicItUses()
+            anUnreadableListIsNotNobody()
+            aMeterThatFailedIsNotLive()
+            aFixNamesWhatItWillDo()
             slowSoundNeverHoldsTheApp()
             closingThePanelEndsTheMeters()
             aQuietRoomIsComparedAsMeasured()

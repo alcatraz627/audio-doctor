@@ -44,10 +44,16 @@ final class AudioSystem: @unchecked Sendable {
         }
         snap.defaultOutputID = CA.value(CA.system, CA.address(kAudioHardwarePropertyDefaultOutputDevice), as: AudioObjectID.self) ?? 0
         snap.defaultInputID = CA.value(CA.system, CA.address(kAudioHardwarePropertyDefaultInputDevice), as: AudioObjectID.self) ?? 0
-        snap.clientsAvailable = CA.has(CA.system, CA.address(kAudioHardwarePropertyProcessObjectList))
-        snap.clients = snap.clientsAvailable ? clients() : []
+        let using = Self.processes()
+        snap.clientsAvailable = using != nil
+        snap.clients = clients(using ?? [])
         snap.takenAt = Date()
         return snap
+    }
+
+    /// Every process macOS knows to use sound, or nil when it won't say. Nil is not "nobody".
+    static func processes(of object: AudioObjectID = CA.system) -> [AudioObjectID]? {
+        CA.list(object, CA.address(kAudioHardwarePropertyProcessObjectList), of: AudioObjectID.self)
     }
 
     /// Apps that are playing or recording right now, one entry per app.
@@ -55,8 +61,7 @@ final class AudioSystem: @unchecked Sendable {
     /// macOS reports audio per process, and browsers and Electron apps play
     /// from helper processes ("Google Chrome Helper (Renderer)"), so helpers
     /// are folded into their app before anything is shown.
-    private func clients() -> [ClientInfo] {
-        let objs = CA.array(CA.system, CA.address(kAudioHardwarePropertyProcessObjectList), of: AudioObjectID.self)
+    private func clients(_ objs: [AudioObjectID]) -> [ClientInfo] {
         let me = getpid()
         var byApp: [String: ClientInfo] = [:]
         for obj in objs {

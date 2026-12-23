@@ -35,14 +35,20 @@ enum CA {
         return raw.load(as: T.self)
     }
 
-    static func array<T>(_ object: AudioObjectID, _ addr: AudioObjectPropertyAddress, of _: T.Type) -> [T] {
+    static func array<T>(_ object: AudioObjectID, _ addr: AudioObjectPropertyAddress, of type: T.Type) -> [T] {
+        list(object, addr, of: type) ?? []
+    }
+
+    /// A list, or nil when it could not be read, for the callers that must not take one for the other.
+    static func list<T>(_ object: AudioObjectID, _ addr: AudioObjectPropertyAddress, of _: T.Type) -> [T]? {
         var a = addr
         var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(object, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+        guard AudioObjectGetPropertyDataSize(object, &a, 0, nil, &size) == noErr else { return nil }
+        guard size > 0 else { return [] }
         let capacity = Int(size) / MemoryLayout<T>.stride
         let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<T>.alignment)
         defer { raw.deallocate() }
-        guard AudioObjectGetPropertyData(object, &a, 0, nil, &size, raw) == noErr else { return [] }
+        guard AudioObjectGetPropertyData(object, &a, 0, nil, &size, raw) == noErr else { return nil }
         // The second call can return fewer bytes than the first promised.
         let count = min(capacity, Int(size) / MemoryLayout<T>.stride)
         let typed = raw.bindMemory(to: T.self, capacity: capacity)

@@ -25,29 +25,33 @@ struct HoverCard: View {
                 Banner(symbol: "exclamationmark.triangle", text: DoctorModel.stuckReadAdvice, tint: .orange)
             }
             if let top = model.findings.first(where: { $0.severity >= .warn }) {
-                Text(top.title).font(.system(size: 11.pt, weight: .medium)).foregroundStyle(top.severity.color).lineLimit(2)
+                // The line above names it when there is only one, so this one goes on to the cause.
+                if Diagnosis.isNamed(top, in: model.findings), model.hasRead {
+                    Text(top.detail).font(.system(size: 11.pt)).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(top.title).font(.system(size: 11.pt, weight: .medium)).foregroundStyle(top.severity.ink).lineLimit(2)
+                }
             }
 
             RouteGraph(snapshot: model.snapshot, settings: model.settings, compact: true)
                 .padding(.vertical, Theme.xs)
 
             HStack(alignment: .top, spacing: 8.pt) {
-                StatTile(title: "Output", value: out?.name ?? (model.hasRead ? "None" : "Checking"),
-                         detail: out.map { "\($0.formatLabel) · \($0.transport.label)" } ?? (model.hasRead ? "Nothing selected" : ""),
-                         gauge: model.outputVolumeSettable ? model.outputVolume : nil, muted: model.outputMuted,
-                         alert: out?.isInCallMode == true || (out == nil && model.hasRead))
+                // Each under its own end of the picture above.
                 StatTile(title: "Mic", value: input?.name ?? (model.hasRead ? "None" : "Checking"),
-                         detail: input.map { "\($0.formatLabel) · \($0.transport.label)" } ?? (model.hasRead ? "Nothing selected" : ""),
-                         gauge: nil, muted: false, alert: input == nil && model.hasRead)
+                         detail: input.map { "\($0.transport.label)\n\($0.formatLabel)" } ?? (model.hasRead ? "Nothing selected" : ""),
+                         gauge: nil, muted: false,
+                         alert: input.map { model.snapshot.callState($0)?.ink } ?? (model.hasRead ? Severity.warn.ink : nil))
+                StatTile(title: "Output", value: out?.name ?? (model.hasRead ? "None" : "Checking"),
+                         detail: out.map { "\($0.transport.label)\n\($0.formatLabel)" } ?? (model.hasRead ? "Nothing selected" : ""),
+                         gauge: model.outputVolumeSettable ? model.outputVolume : nil, muted: model.outputMuted,
+                         alert: out.map { model.snapshot.callState($0)?.ink } ?? (model.hasRead ? Severity.bad.ink : nil))
             }
             .fixedSize(horizontal: false, vertical: true)   // both tiles as tall as the taller one
 
             VStack(alignment: .leading, spacing: 3.pt) {
                 usageLine("Playing", model.snapshot.clients.filter { $0.isPlaying && $0.isNotable })
                 usageLine("Recording", model.snapshot.clients.filter { $0.isRecording && $0.isNotable })
-                if !model.snapshot.clientsAvailable {
-                    Text("macOS isn't reporting which apps use audio").font(.system(size: 10.pt)).foregroundStyle(.orange)
-                }
             }
 
             Divider().opacity(0.5)
@@ -74,32 +78,31 @@ struct HoverCard: View {
         let paused = model.findings.contains { $0.id.hasPrefix("paused-") }
         let pinned = Direction.allCases.filter { model.overrides[$0] != nil }
         if model.observeOnly {
-            tag("Observe only", .orange)
+            tag("Observe only", Theme.amber)
         } else if !model.settings.enabled {
-            tag("Auto-heal off", .orange)
+            tag("Auto-heal off", Theme.amber)
         } else if paused {
-            tag("Paused", .orange)
+            tag("Paused", Theme.amber)
         } else if !pinned.isEmpty {
             Label("Pinned \(pinned.map(\.rawValue).joined(separator: " + "))", systemImage: "pin.fill")
-                .font(.system(size: 10.pt)).foregroundStyle(.orange)
+                .font(Theme.small).foregroundStyle(Theme.amber)
         } else {
             tag("Automatic", .secondary)
         }
     }
 
     private func tag(_ s: String, _ c: Color) -> some View {
-        Text(s).font(.system(size: 10.pt, weight: .medium)).foregroundStyle(c)
+        Text(s).font(.system(size: 10.5.pt, weight: .medium)).foregroundStyle(c)
     }
 
     private func usageLine(_ label: String, _ apps: [ClientInfo]) -> some View {
         HStack(spacing: 6.pt) {
-            Text(label.uppercased()).font(.system(size: 8.5.pt, weight: .semibold)).foregroundStyle(.tertiary)
-                .frame(width: 62.pt, alignment: .leading)
+            Text(label.uppercased()).sectionLabel().frame(width: 74.pt, alignment: .leading)
             ForEach(apps.prefix(3)) { app in
                 if let icon = AppIcon.image(for: app) { Image(nsImage: icon).resizable().frame(width: 14.pt, height: 14.pt) }
             }
-            Text(apps.isEmpty ? (model.hasRead ? "nothing" : "checking") : apps.map(\.name).joined(separator: ", "))
-                .font(.system(size: 11.pt)).foregroundStyle(apps.isEmpty ? .tertiary : .primary)
+            Text(apps.isEmpty ? (!model.hasRead ? "checking" : model.snapshot.clientsAvailable ? "nothing" : "unknown") : apps.map(\.name).joined(separator: ", "))
+                .font(.system(size: 11.pt)).foregroundStyle(apps.isEmpty ? Theme.quiet : .primary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(minHeight: 15.pt)
@@ -126,14 +129,15 @@ struct StatTile: View {
     let detail: String
     let gauge: Float?
     let muted: Bool
-    let alert: Bool
+    /// Set when something is off with it: the colour of how much.
+    let alert: Color?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3.pt) {
-            Text(title.uppercased()).font(.system(size: 8.5.pt, weight: .semibold)).foregroundStyle(.tertiary)
+            Text(title.uppercased()).sectionLabel()
             Text(value).font(.system(size: 12.pt, weight: .semibold)).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(detail).font(.system(size: 9.5.pt)).foregroundStyle(alert ? Color.red : Color.secondary)
+            Text(detail).font(Theme.small).foregroundStyle(alert ?? Theme.quiet)
                 .fixedSize(horizontal: false, vertical: true)
             if let gauge {
                 HStack(spacing: 4.pt) {
@@ -145,8 +149,8 @@ struct StatTile: View {
                         }
                     }
                     .frame(height: 3.pt)
-                    Text(muted ? "muted" : "\(Int(gauge * 100))%").font(.system(size: 8.5.pt).monospacedDigit())
-                        .foregroundStyle(muted ? Color.orange : Color.secondary)
+                    Text(muted ? "muted" : "\(Int(gauge * 100))%").font(Theme.mono)
+                        .foregroundStyle(muted ? Theme.amber : Color.secondary)
                 }
                 .padding(.top, 2.pt)
             }
@@ -155,12 +159,12 @@ struct StatTile: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous).fill(Theme.card))
         .overlay(RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous)
-            .strokeBorder(alert ? Color.red.opacity(0.6) : Theme.stroke))
+            .strokeBorder(alert?.opacity(0.6) ?? Theme.stroke))
     }
 }
 
-/// The last five minutes of the output as one thin strip, a colour a device and
-/// red for call mode, with now at the right. The sentence under it says the names.
+/// The last five minutes of the output as one thin strip, a colour a device,
+/// amber for a call and red for a stuck headset, with now at the right. The sentence under it says the names.
 struct RouteStrip: View {
     let history: [HistorySample]
     let now: Date

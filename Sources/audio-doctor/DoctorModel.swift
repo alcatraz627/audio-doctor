@@ -49,14 +49,36 @@ struct HistorySample: Identifiable {
     var id: Date { at }
     let at: Date
     let output: DeviceInfo?
+    /// The Mac's own mic. An app can record from another one: see `recordedFrom`.
     let input: DeviceInfo?
     let playing: [String]
     let recording: [String]
+    /// The mics that apps were really recording from.
+    var recordedFrom: [DeviceInfo] = []
+    /// False when macOS would not say which apps used sound.
+    var appsKnown = true
+    /// The output was a headset left in call mode with nothing recording.
+    var stuck = false
     /// The Mac was asleep from here until the next sample.
     var gap = false
 
+    /// The mics to show: those being recorded from, or the one an app would get.
+    var mics: [DeviceInfo] { recordedFrom.isEmpty ? input.map { [$0] } ?? [] : recordedFrom }
+
     func sameRoute(as o: HistorySample) -> Bool {
-        output == o.output && input == o.input && playing == o.playing && recording == o.recording && gap == o.gap
+        output == o.output && input == o.input && playing == o.playing && recording == o.recording
+            && recordedFrom == o.recordedFrom && appsKnown == o.appsKnown && stuck == o.stuck && gap == o.gap
+    }
+}
+
+extension HistorySample {
+    init(_ snap: AudioSnapshot, at: Date) {
+        let recorders = snap.clients.filter { $0.isRecording && $0.isNotable }
+        let from = Set(recorders.flatMap { snap.devices(of: $0, .input) }.map(\.id))
+        self.init(at: at, output: snap.current(.output), input: snap.current(.input),
+                  playing: snap.clients.filter { $0.isPlaying && $0.isNotable }.map(\.name), recording: recorders.map(\.name),
+                  recordedFrom: snap.devices(.input).filter { from.contains($0.id) },
+                  appsKnown: snap.clientsAvailable, stuck: snap.current(.output).flatMap(snap.callState) == .stuck)
     }
 }
 
@@ -82,8 +104,11 @@ final class DoctorModel: ObservableObject {
     @Published private(set) var explanations: [Direction: String] = [:]
     /// The most recent automatic correction, for the hover card.
     @Published private(set) var lastHeal: (text: String, at: Date)?
-    /// A short message shown in the menu for a few seconds, replacing beeps.
+    /// A short message shown for a few seconds, replacing beeps.
     @Published private(set) var toast: String?
+    /// The finding whose button led to `toast`, so it is said there.
+    private(set) var toastFrom: String?
+    private var pressing: String?
     /// True while a hardware read is taking unusually long.
     @Published private(set) var slowRead = false
     /// True once a read has run for 10 s with no answer, so the screens can say what to do.
@@ -183,6 +208,7 @@ final class DoctorModel: ObservableObject {
         posed = true
         settings = scene.settings
         snapshot = scene.snapshot
+        readAt = Date()
         snapshot.clients.forEach { AppIcon.remember($0) }
         history = scene.history
         log = scene.log
@@ -323,7 +349,7 @@ final class DoctorModel: ObservableObject {
         if isFirst {
             if snap.anyoneRecording && !observeOnly && settings.enabled {
                 heldForCall = true
-                note(.info, "Started during a call, so devices won't change until it ends")
+                note(.info, "Started while something was recording, so devices stay put until it stops")
             }
         } else {
             if listChanged { logDeviceListChange(previous: previous, current: snap) }
@@ -332,7 +358,7 @@ final class DoctorModel: ObservableObject {
         }
         if heldForCall, !snap.anyoneRecording {
             heldForCall = false
-            note(.info, "Call ended; back to keeping devices on your list")
+            note(.info, "Recording ended; back to keeping devices on your list")
         }
         if let lost = lostAfterRestore, snap.devices.contains(where: { $0.name == lost.name }) {
             lostAfterRestore = nil
@@ -437,25 +463,20 @@ final class DoctorModel: ObservableObject {
     /// out of call mode. A sound shorter than three seconds (an alert, a
     /// notification) leaves no trace, so the log keeps what matters.
     private func logAppAndQualityChanges(previous: AudioSnapshot, current: AudioSnapshot, now: Date) {
-        func names(_ s: AudioSnapshot, _ playing: Bool) -> Set<String> {
-            Set(s.clients.filter { (playing ? $0.isPlaying : $0.isRecording) && $0.isNotable }.map(\.name))
-        }
-        let outName = current.current(.output)?.name ?? "output"
-        let inName = current.current(.input)?.name ?? "mic"
-        for n in names(current, true).subtracting(names(previous, true)).sorted() {
-            let id = note(.app, "\(n) started playing on \(outName)")
-            pendingAppStarts["play-\(n)"] = (id, now)
-        }
-        for n in names(previous, true).subtracting(names(current, true)).sorted() {
-            if let start = pendingAppStarts.removeValue(forKey: "play-\(n)"), now.timeIntervalSince(start.at) < 3 {
-                log.removeAll { $0.id == start.entryID }
-            } else {
-                note(.app, "\(n) stopped playing")
+        for e in Self.appChanges(from: previous, to: current) {
+            switch e {
+            case .startedPlaying(let n, let on):
+                pendingAppStarts[n] = (note(.app, "\(n) started playing on \(on)"), now)
+            case .stoppedPlaying(let n):
+                if let start = pendingAppStarts.removeValue(forKey: n), now.timeIntervalSince(start.at) < 3 {
+                    log.removeAll { $0.id == start.entryID }
+                } else {
+                    note(.app, "\(n) stopped playing")
+                }
+            case .startedRecording(let n, let from): note(.app, "\(n) started using \(from)")
+            case .stoppedRecording(let n): note(.app, "\(n) stopped using the mic")
             }
         }
-        for n in names(current, false).subtracting(names(previous, false)).sorted() { note(.app, "\(n) started using \(inName)") }
-        for n in names(previous, false).subtracting(names(current, false)).sorted() { note(.app, "\(n) stopped using the mic") }
-
         if let o = current.current(.output), let p = previous.current(.output), o.id == p.id {
             if o.isInCallMode && !p.isInCallMode {
                 note(.quality, "\(o.name) dropped to call mode (\(o.formatLabel))")
@@ -465,11 +486,30 @@ final class DoctorModel: ObservableObject {
         }
     }
 
+    enum AppChange: Equatable {
+        case startedPlaying(String, on: String), stoppedPlaying(String), startedRecording(String, from: String), stoppedRecording(String)
+    }
+
+    /// Which apps started or stopped using sound between two reads, each with the device it
+    /// really uses. Nothing is said across a read that could not see the apps.
+    static func appChanges(from previous: AudioSnapshot, to current: AudioSnapshot) -> [AppChange] {
+        guard previous.clientsAvailable, current.clientsAvailable else { return [] }
+        func apps(_ s: AudioSnapshot, _ d: Direction) -> [String: ClientInfo] {
+            Dictionary(s.clients.filter { $0.isNotable && (d == .output ? $0.isPlaying : $0.isRecording) }.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        }
+        func device(_ c: ClientInfo, _ d: Direction) -> String {
+            let names = current.devices(of: c, d).map(\.name)
+            return names.isEmpty ? d == .output ? "another output" : "another mic" : names.joined(separator: " and ")
+        }
+        let was = (out: apps(previous, .output), mic: apps(previous, .input)), now = (out: apps(current, .output), mic: apps(current, .input))
+        return now.out.keys.sorted().filter { was.out[$0] == nil }.map { .startedPlaying($0, on: device(now.out[$0]!, .output)) }
+            + was.out.keys.sorted().filter { now.out[$0] == nil }.map { .stoppedPlaying($0) }
+            + now.mic.keys.sorted().filter { was.mic[$0] == nil }.map { .startedRecording($0, from: device(now.mic[$0]!, .input)) }
+            + was.mic.keys.sorted().filter { now.mic[$0] == nil }.map { .stoppedRecording($0) }
+    }
+
     private func recordHistory(_ snap: AudioSnapshot, now: Date) {
-        let sample = HistorySample(at: now, output: snap.current(.output), input: snap.current(.input),
-                                   playing: snap.clients.filter { $0.isPlaying && $0.isNotable }.map(\.name),
-                                   recording: snap.clients.filter { $0.isRecording && $0.isNotable }.map(\.name))
-        appendHistory(sample, now: now)
+        appendHistory(HistorySample(snap, at: now), now: now)
     }
 
     private func appendHistory(_ sample: HistorySample, now: Date) {
@@ -613,7 +653,7 @@ final class DoctorModel: ObservableObject {
         let blocked = Set(refusals.keys)
         for d in Direction.allCases {
             if observeOnly { e[d] = "Observe-only: watching, never changing devices."; continue }
-            if heldForCall { e[d] = "Waiting for your call to end before changing anything."; continue }
+            if heldForCall { e[d] = "Waiting for recording to end before changing anything."; continue }
             if testActive { e[d] = "Holding still while a sound test runs."; continue }
             if now < wakeSettleUntil { e[d] = "Just woke up; letting devices reconnect first."; continue }
             if held.contains(d) { e[d] = "Auto-heal stopped here until you resume it."; continue }
@@ -726,6 +766,7 @@ final class DoctorModel: ObservableObject {
     }
 
     func showToast(_ text: String) {
+        toastFrom = pressing
         toast = text
         toastWork?.cancel()
         let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.toast = nil } }
@@ -828,10 +869,13 @@ final class DoctorModel: ObservableObject {
         refresh()
     }
 
-    func perform(_ action: FixAction) {
+    /// `finding` is the one the button was on.
+    func perform(_ action: FixAction, from finding: String? = nil) {
+        pressing = finding
+        defer { pressing = nil }
         switch action {
-        case .moveMicOff(let mic):
-            moveMicOff(mic)
+        case .use(let dev):
+            choose(dev)
         case .restoreStereo(let dev):
             restoreStereo(dev, automatic: false)
         case .reconnectPaired(let name, let address):
@@ -885,19 +929,6 @@ final class DoctorModel: ObservableObject {
             notices[id] = nil
             updateFindings(now: Date())
         }
-    }
-
-    /// Move the system mic off a headset, to the best real mic available.
-    private func moveMicOff(_ mic: DeviceInfo) {
-        let out = snapshot.current(.output)
-        let real = { (d: DeviceInfo) in d.id != mic.id && !d.isVirtual && !(out.map(d.isSameHardware) ?? false) }
-        let alternative = ranked(.input).first(where: real) ?? menuDevices(.input).first(where: real)
-        guard let alt = alternative else {
-            note(.warning, "No other mic is connected")
-            showToast("No other mic is connected. Connect one, or open the lid if the Mac is closed.")
-            return
-        }
-        choose(alt)
     }
 
     func restoreStereo(_ dev: DeviceInfo, automatic: Bool) {
@@ -1007,14 +1038,13 @@ final class DoctorModel: ObservableObject {
 
     func isHidden(_ device: DeviceInfo) -> Bool { settings.isHidden(device) }
 
-    /// Hide or show one device. Hiding from a live row remembers that exact
-    /// device, so a same-named twin or the other direction isn't hidden too.
-    func setHidden(_ device: DeviceInfo, _ hidden: Bool) {
-        if hidden {
-            if !settings.isHidden(device) { settings.hidden.append(DeviceRef(device)) }
-        } else {
-            settings.hidden.removeAll { $0.matches(device) }
-        }
+    func setHidden(_ device: DeviceInfo, _ hidden: Bool) { settings.setHidden(device, hidden, among: snapshot.devices) }
+
+    /// Why this device is or isn't the one in use, in a few words, or nil when its rank says it.
+    func standing(_ device: DeviceInfo) -> String? {
+        let d = device.direction, following = posed || isHealing && !heldForCall && !governor.isPaused(d, now: Date())
+        return Healer.standing(device, devices: snapshot.devices, current: snapshot.current(d), settings: settings,
+                               override: overrides[d], activeOutput: snapshot.current(.output), healing: following)
     }
 
     /// Everything needed to understand the current state, as plain text.
@@ -1039,7 +1069,7 @@ final class DoctorModel: ObservableObject {
         lines.append("")
         lines.append("Output list: \(settings.outputOrder.map(\.name).joined(separator: " > "))")
         lines.append("Input list: \(settings.inputOrder.map(\.name).joined(separator: " > "))")
-        lines.append("Hidden: \(settings.hidden.map(\.name).joined(separator: ", "))")
+        lines.append("Hidden: \(settings.hidden.map(\.label).joined(separator: ", "))")
         lines.append("")
         lines.append("Recent log:")
         for e in log.prefix(80) { lines.append("\(Self.stamp.string(from: e.at))  [\(e.kind.label)] \(e.text)") }

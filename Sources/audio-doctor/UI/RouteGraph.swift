@@ -6,7 +6,7 @@ import SwiftUI
 /// Devices in use carry the brand ring; others are dimmed but present, with
 /// their rank on your list. Sound moves along the routes that carry it right
 /// now; with nothing playing, the default route is a drifting dashed line.
-/// Call mode turns a route red. The pointer on a box picks out everything that
+/// Call mode turns a route amber, and red when the headset is stuck there. The pointer on a box picks out everything that
 /// box is joined to and quiets the rest.
 struct RouteGraph: View {
     let snapshot: AudioSnapshot
@@ -55,7 +55,7 @@ struct GraphNode: Identifiable {
     let subtitle: String
     let symbol: String
     let inUse: Bool
-    let callMode: Bool
+    let call: AudioSnapshot.CallState?
     let active: Bool
     let rank: Int?
     /// The full text for the hint: the whole name and what the box means, since the box truncates.
@@ -66,7 +66,7 @@ struct GraphNode: Identifiable {
 }
 
 struct GraphEdge: Identifiable, Equatable {
-    enum Kind { case active, call, standby }
+    enum Kind { case active, call, stuck, standby }
     let id: String
     let kind: Kind
     var from: CGPoint = .zero, to: CGPoint = .zero, c1: CGPoint = .zero, c2: CGPoint = .zero
@@ -90,6 +90,7 @@ struct GraphLayout {
     /// Apps on a device that the picture has no box for, by the device's box.
     private var undrawn: [String: [String]] = [:]
     let compact: Bool
+    private let appsKnown: Bool
 
     var nodeH: CGFloat { compact ? 34.pt : 44.pt }
     var gap: CGFloat { compact ? 6.pt : 8.pt }
@@ -99,6 +100,7 @@ struct GraphLayout {
     @MainActor
     init(_ s: AudioSnapshot, settings: DoctorSettings, compact: Bool) {
         self.compact = compact
+        appsKnown = s.clientsAvailable
         let used = Set(s.clients.flatMap { $0.outputDeviceIDs + $0.inputDeviceIDs })
         func show(_ d: DeviceInfo) -> Bool {
             let current = d.id == s.current(d.direction)?.id
@@ -113,22 +115,12 @@ struct GraphLayout {
         }
 
         for d in order(s.devices(.input).filter(show)) {
-            let recording = s.clients.contains { $0.isRecording && $0.inputDeviceIDs.contains(d.objectID) }
-            mics.append(node(d, kind: .mic, inUse: d.id == s.current(.input)?.id,
-                             callMode: recording && d.transport.isBluetooth, active: recording, settings: settings))
+            mics.append(node(d, kind: .mic, inUse: d.id == s.current(.input)?.id, call: s.callState(d),
+                             active: !s.users(of: d).isEmpty, settings: settings))
         }
         for d in order(s.devices(.output).filter(show)) {
-            let playing = s.clients.contains { $0.isPlaying && $0.outputDeviceIDs.contains(d.objectID) }
-            speakers.append(node(d, kind: .speaker, inUse: d.id == s.current(.output)?.id,
-                                 callMode: d.isInCallMode, active: playing, settings: settings))
-        }
-
-        // The devices an app records from and plays to. One that names none is on the default.
-        func recordedFrom(_ c: ClientInfo) -> [DeviceInfo] {
-            c.isRecording ? (c.inputDeviceIDs.isEmpty ? [s.defaultInputID] : c.inputDeviceIDs).compactMap { s.device(objectID: $0, .input) } : []
-        }
-        func playedOn(_ c: ClientInfo) -> [DeviceInfo] {
-            c.isPlaying ? (c.outputDeviceIDs.isEmpty ? [s.defaultOutputID] : c.outputDeviceIDs).compactMap { s.device(objectID: $0, .output) } : []
+            speakers.append(node(d, kind: .speaker, inUse: d.id == s.current(.output)?.id, call: s.callState(d),
+                                 active: !s.users(of: d).isEmpty, settings: settings))
         }
 
         let maxApps = compact ? 3 : 6
@@ -139,47 +131,48 @@ struct GraphLayout {
             let known = s.clientsAvailable
             // Before the first read nothing is known, so the Mac is not yet "idle".
             let read = s.takenAt != .distantPast
-            middle.append(GraphNode(id: "hub", kind: .hub, title: !read ? "Checking" : known ? "Mac" : "Apps unknown",
-                                    subtitle: !read ? "" : known ? "idle" : "macOS isn't reporting apps",
-                                    symbol: "laptopcomputer", inUse: false, callMode: false, active: false, rank: nil,
+            middle.append(GraphNode(id: "hub", kind: .hub, title: !read ? "Checking" : known ? "Mac" : compact ? "Apps" : "App activity",
+                                    subtitle: !read ? "" : known ? "idle" : "unavailable",
+                                    symbol: known ? "laptopcomputer" : "questionmark", inUse: false, call: nil, active: false, rank: nil,
                                     help: !read ? "Waiting for the first read of your devices"
                                         : known ? "This Mac, with nothing playing or recording" : "macOS isn't reporting which apps use audio"))
             if let m = s.current(.input) { links.append(("mic-\(m.id)", "hub", .standby)) }
             if let o = s.current(.output) { links.append(("hub", "spk-\(o.id)", .standby)) }
         }
+        func kind(_ d: DeviceInfo) -> GraphEdge.Kind { s.callState(d).map { $0 == .stuck ? .stuck : .call } ?? .active }
         for c in shown {
             let role = [c.isRecording ? "recording" : nil, c.isPlaying ? "playing" : nil].compactMap { $0 }.joined(separator: " and ")
             let short = c.isRecording && c.isPlaying ? "both ways" : role
             middle.append(GraphNode(id: "app-\(c.pid)", kind: .app, title: c.name, subtitle: compact ? "" : short,
                                     symbol: c.isSystem ? "bell" : c.isSelf ? "stethoscope" : "app.badge",
-                                    inUse: false, callMode: false, active: true, rank: nil,
+                                    inUse: false, call: nil, active: true, rank: nil,
                                     help: role.isEmpty ? c.name : "\(c.name), \(role)", icon: AppIcon.image(for: c)))
-            for d in recordedFrom(c) { links.append(("mic-\(d.id)", "app-\(c.pid)", d.transport.isBluetooth ? .call : .active)) }
-            for d in playedOn(c) { links.append(("app-\(c.pid)", "spk-\(d.id)", d.isInCallMode ? .call : .active)) }
+            for d in s.devices(of: c, .input) { links.append(("mic-\(d.id)", "app-\(c.pid)", kind(d))) }
+            for d in s.devices(of: c, .output) { links.append(("app-\(c.pid)", "spk-\(d.id)", kind(d))) }
         }
         for c in apps.dropFirst(shown.count) {
-            for d in recordedFrom(c) { undrawn["mic-\(d.id)", default: []].append(c.name) }
-            for d in playedOn(c) { undrawn["spk-\(d.id)", default: []].append(c.name) }
+            for d in s.devices(of: c, .input) { undrawn["mic-\(d.id)", default: []].append(c.name) }
+            for d in s.devices(of: c, .output) { undrawn["spk-\(d.id)", default: []].append(c.name) }
         }
         if apps.count > shown.count {
             middle.append(GraphNode(id: "more", kind: .more, title: "+\(apps.count - shown.count) more", subtitle: "",
-                                    symbol: "ellipsis", inUse: false, callMode: false, active: false, rank: nil,
+                                    symbol: "ellipsis", inUse: false, call: nil, active: false, rank: nil,
                                     help: "\(apps.count - shown.count) more apps use audio"))
         }
     }
 
-    private func node(_ d: DeviceInfo, kind: GraphNode.Kind, inUse: Bool, callMode: Bool, active: Bool,
+    private func node(_ d: DeviceInfo, kind: GraphNode.Kind, inUse: Bool, call: AudioSnapshot.CallState?, active: Bool,
                       settings: DoctorSettings) -> GraphNode {
-        let ch = d.isInCallMode || d.channels == 1 ? "mono" : d.channels == 2 ? "stereo" : "\(d.channels) ch"
-        let khz = d.sampleRate >= 1000 ? String(format: "%g kHz", (d.sampleRate / 100).rounded() / 10) : "?"
+        let ch = d.channelLabel, khz = d.rateLabel ?? "?"
         let title = compact ? ch : d.name
-        let sub = compact ? khz : (callMode ? d.formatLabel : d.isVirtual ? "virtual · \(d.formatLabel)" : "\(d.transport.label) · \(d.formatLabel)")
+        let sub = compact ? khz : (call != nil ? d.formatLabel : d.isVirtual ? "virtual · \(d.formatLabel)" : "\(d.transport.label) · \(d.formatLabel)")
         // The compact box shows only the channels and rate, so its hint is where the device is named.
         let rank = settings.rank(of: d).map { $0 + 1 }
         let help = compact ? "\(d.name), \(ch), \(khz)"
             : rank.map { "\(d.name), number \($0) on your list" } ?? d.name
-        return GraphNode(id: (kind == .mic ? "mic-" : "spk-") + d.id, kind: kind, title: title, subtitle: sub, symbol: d.symbol,
-                         inUse: inUse, callMode: callMode, active: active, rank: rank, help: help)
+        return GraphNode(id: (kind == .mic ? "mic-" : "spk-") + d.id, kind: kind, title: title, subtitle: sub,
+                         // The two ends of one headset look different, so neither side is taken for the other.
+                         symbol: kind == .mic && d.transport.isBluetooth ? "mic.fill" : d.symbol, inUse: inUse, call: call, active: active, rank: rank, help: help)
     }
 
     /// Everything joined to one box: an app's devices, or a device's apps and what else they use.
@@ -210,6 +203,8 @@ struct GraphLayout {
         switch n.kind {
         case .app, .hub:
             return [ins, n.title, outs].filter { !$0.isEmpty }.joined(separator: "  →  ")
+        case .mic where !appsKnown, .speaker where !appsKnown:
+            return "\(n.title), app activity unavailable"
         case .mic:
             return outs.isEmpty || outs == "Mac" ? "\(n.title), not recording" : "\(n.title)  →  \(outs)"
         case .speaker:
@@ -283,9 +278,9 @@ struct GraphNodeView: View {
                     .font(.system(size: compact ? 10.5.pt : 12.pt, weight: node.inUse ? .semibold : .medium, design: .rounded))
                     .lineLimit(1).minimumScaleFactor(0.7)
                 if !node.subtitle.isEmpty {
-                    Text(node.callMode && !compact ? "call mode · \(node.subtitle)" : node.subtitle)
-                        .font(.system(size: compact ? 9.pt : 10.pt).monospacedDigit())
-                        .foregroundStyle(node.callMode ? Color.red : Color.secondary)
+                    Text(node.call != nil && !compact ? "call mode · \(node.subtitle)" : node.subtitle)
+                        .font(.system(size: 10.5.pt).monospacedDigit())
+                        .foregroundStyle(node.call?.ink ?? Theme.quiet)
                         .lineLimit(1).minimumScaleFactor(0.75)
                 }
             }
@@ -313,18 +308,18 @@ struct GraphNodeView: View {
             .offset(x: 4.pt, y: 3.pt)
     }
 
-    private var glow: Color { node.callMode ? .red : Theme.teal }
+    private var glow: Color { node.call?.color ?? Theme.teal }
 
     private var iconFill: AnyShapeStyle {
-        if node.callMode { return AnyShapeStyle(Color.red) }
+        if let call = node.call { return AnyShapeStyle(call.color) }
         if node.inUse || node.active { return AnyShapeStyle(Theme.brand) }
         return AnyShapeStyle(Theme.well)
     }
 
     @ViewBuilder private var ring: some View {
         let shape = RoundedRectangle(cornerRadius: compact ? 9.pt : 11.pt, style: .continuous)
-        if node.callMode {
-            shape.strokeBorder(Color.red.opacity(0.8), lineWidth: 1.5)
+        if let call = node.call {
+            shape.strokeBorder(call.color.opacity(0.8), lineWidth: 1.5)
         } else if node.inUse {
             shape.strokeBorder(Theme.brand, lineWidth: 1.5)
         } else if pointed {

@@ -8,10 +8,17 @@ import Foundation
 struct DeviceRef: Codable, Hashable, Identifiable {
     var name: String
     var uid: String?
+    /// The one side of the device that is meant, or nil for both. A device with a
+    /// speaker and a mic can have the same name and UID on each.
+    var direction: Direction?
 
-    var id: String { name + "|" + (uid ?? "") }
+    var id: String { name + "|" + (uid ?? "") + "|" + (direction?.rawValue ?? "") }
+
+    /// The name, with the side when only one is meant.
+    var label: String { direction.map { "\(name) (\($0.rawValue))" } ?? name }
 
     func matches(_ device: DeviceInfo) -> Bool {
+        if let direction, direction != device.direction { return false }
         if let uid, uid == device.uid { return true }
         guard name == device.name else { return false }
         // Two headsets of the same model share a name; a remembered Bluetooth
@@ -28,9 +35,10 @@ struct DeviceRef: Codable, Hashable, Identifiable {
         return head.lowercased()
     }
 
-    init(name: String, uid: String? = nil) {
+    init(name: String, uid: String? = nil, direction: Direction? = nil) {
         self.name = name
         self.uid = uid
+        self.direction = direction
     }
 
     init(_ device: DeviceInfo) {
@@ -84,6 +92,22 @@ struct DoctorSettings: Codable, Equatable {
 
     func isHidden(_ device: DeviceInfo) -> Bool {
         hidden.contains { $0.matches(device) }
+    }
+
+    /// Hide or show one row of the device list. Hiding remembers that exact device and
+    /// side, so neither a same-named twin nor the device's other side goes with it. An
+    /// older entry that hides both sides keeps hiding the one that was not asked for.
+    mutating func setHidden(_ device: DeviceInfo, _ hide: Bool, among devices: [DeviceInfo]) {
+        guard !hide else {
+            if !isHidden(device) { hidden.append(DeviceRef(name: device.name, uid: device.uid, direction: device.direction)) }
+            return
+        }
+        let both = hidden.filter { $0.direction == nil && $0.matches(device) }
+        hidden.removeAll { $0.matches(device) }
+        let other: Direction = device.direction == .output ? .input : .output
+        for ref in both where devices.contains(where: { $0.direction == other && ref.matches($0) }) {
+            hidden.append(DeviceRef(name: ref.name, uid: ref.uid, direction: other))
+        }
     }
 
     /// Position in the preference order, or nil when the device is not listed.

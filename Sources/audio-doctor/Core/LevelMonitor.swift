@@ -6,7 +6,7 @@ import CoreAudio
 import Foundation
 
 /// Live loudness for the Levels card: what's playing (left, right and its
-/// spectrum) and how loud the mic is against the room.
+/// spectrum) and how loud the mic is against its noise floor.
 ///
 /// It runs only while the click panel is open. Output is read through a macOS
 /// system-audio tap, which asks once for "System Audio Recording". The mic is
@@ -33,6 +33,13 @@ final class LevelMonitor: ObservableObject {
         /// almost always the System Audio Recording permission being off.
         var outputBlocked = false
         var outputRunning = false
+        /// The tap was asked for and could not be opened.
+        var outputFailed = false
+        /// False when macOS won't say which apps use sound, so an unused mic can't be told from a used one.
+        var appsKnown = true
+
+        /// How the output meter is doing. Only `live` makes a zero mean silence.
+        var output: OutputState { outputBlocked ? .blocked : outputRunning ? .live : outputFailed ? .unavailable : .starting }
 
         /// A plausible mid-call reading, for `--capture` renders.
         static let sample: Reading = {
@@ -41,22 +48,32 @@ final class LevelMonitor: ObservableObject {
                 Float(max(0.08, exp(-pow(log(f / 900), 2) / 3.2) * 0.95 + (f > 3000 && f < 9000 ? 0.22 : 0)))
             }
             r.micHistory = (0..<moments).map { i in Float(-51 + 33 * abs(sin(Double(i) / 4) * sin(Double(i) / 11))) }
-            r.micStats = Levels.MicStats(roomDB: -48, voiceDB: -23)
+            r.micStats = Levels.MicStats(floorDB: -48, loudDB: -23)
             r.micMetering = true
             r.micInUse = true
             r.outputRunning = true
             return r
         }()
+
+        /// The same sound with no app on the mic.
+        static let playingOnly: Reading = {
+            var r = Reading()
+            (r.left, r.right, r.peakLeft, r.peakRight, r.bands, r.outputRunning) = (sample.left, sample.right, sample.peakLeft, sample.peakRight, sample.bands, true)
+            return r
+        }()
     }
+
+    enum OutputState { case starting, live, unavailable, blocked }
 
     /// The slow part of a reading: what the card says in words.
     struct Facts: Equatable {
-        var micMetering = false, micInUse = false, outputBlocked = false
+        var micMetering = false, micInUse = false
+        var output = OutputState.starting
         var micStats: Levels.MicStats?
 
         init(_ r: Reading = Reading()) {
-            (micMetering, micInUse, outputBlocked) = (r.micMetering, r.micInUse, r.outputBlocked)
-            micStats = r.micStats.map { .init(roomDB: $0.roomDB.rounded(), voiceDB: $0.voiceDB.rounded()) }
+            (micMetering, micInUse, output) = (r.micMetering, r.micInUse, r.output)
+            micStats = r.micStats.map { .init(floorDB: $0.floorDB.rounded(), loudDB: $0.loudDB.rounded()) }
         }
     }
 
@@ -178,6 +195,13 @@ final class LevelMonitor: ObservableObject {
         }
     }
 
+    /// Asks for the output's sound once more, after it could not be had.
+    func retryOutput() {
+        guard subscription != nil, reading.outputFailed else { return }
+        outputDeviceID = nil
+        follow(model.snapshot)
+    }
+
     /// Keep the output tap on the current output and the mic reader on a mic
     /// someone else is recording from; stop either when that no longer holds.
     private func follow(_ snap: AudioSnapshot) {
@@ -186,7 +210,7 @@ final class LevelMonitor: ObservableObject {
             close(&output, on: outputQueue)
             let id = snap.defaultOutputID, uid = snap.current(.output)?.uid, make = openOutput
             outputDeviceID = id
-            r.outputRunning = false
+            (r.outputRunning, r.outputFailed) = (false, false)
             // Readings arrive on the audio thread; hop to main before touching state.
             open(on: outputQueue, { [weak self] in
                 make(uid) { l, r, bands, silent in
@@ -196,7 +220,7 @@ final class LevelMonitor: ObservableObject {
                 guard let self else { return }
                 self.output = made
                 var r = self.reading
-                r.outputRunning = made != nil
+                (r.outputRunning, r.outputFailed) = (made != nil, made == nil)
                 self.show(r)
             }
         }
@@ -213,6 +237,7 @@ final class LevelMonitor: ObservableObject {
             sinceMoment = 0
             if let id = wanted { startMic(id, again: true) }
         }
+        r.appsKnown = snap.clientsAvailable
         // Silence only counts against permission while some app is playing.
         let playing = snap.clients.contains { $0.isPlaying && $0.isNotable }
         if !playing { silentSince = nil; r.outputBlocked = false }
@@ -244,7 +269,7 @@ final class LevelMonitor: ObservableObject {
     /// Made-up sound for `--probe-cost`: a steady 20 readings a second from the
     /// output and the mic, taken the same way as real ones. Opens nothing.
     func rehearse() {
-        reading.micMetering = true
+        (reading.micMetering, reading.outputRunning) = (true, true)
         var n = 0.0
         let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The last few minutes of audio as horizontal lanes: which output and mic
-/// were in use (coloured per device, striped while in call mode) and when each
+/// were in use (coloured per device, striped in amber during a call and in red when stuck) and when each
 /// app was playing or recording, over a rail with a dot for each event.
 ///
 /// The pointer picks one moment: a line falls through the lanes, what was on
@@ -31,7 +31,12 @@ struct ActivityTimeline: View {
 
     private var laneH: CGFloat { 18.pt }
     private var gap: CGFloat { 6.pt }
-    private var labelW: CGFloat { 96.pt }
+    /// Wide enough for the longest name on it, up to a third of a narrow window.
+    static func labelWidth(_ labels: [String]) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 10.5.pt)
+        let widest = labels.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return min(max(widest.rounded(.up) + 21.pt, 64.pt), 180.pt)
+    }
     private var railH: CGFloat { 12.pt }
 
     var body: some View {
@@ -39,11 +44,11 @@ struct ActivityTimeline: View {
         TimelineView(.periodic(from: .now, by: 2)) { tl in
             let scale = TimeScale(end: tl.date, minutes: minutes)
             let lanes = TimelineLane.build(history, scale: scale, most: maxAppLanes)
-            let lanesH = CGFloat(lanes.count) * (laneH + gap)
+            let lanesH = CGFloat(lanes.count) * (laneH + gap), labelW = Self.labelWidth(lanes.map(\.label))
             VStack(alignment: .leading, spacing: 5.pt) {
                 HStack(alignment: .top, spacing: 8.pt) {
                     VStack(alignment: .trailing, spacing: gap) {
-                        ForEach(lanes) { label($0) }
+                        ForEach(lanes) { label($0, width: labelW) }
                     }
                     GeometryReader { geo in
                         let w = geo.size.width
@@ -71,7 +76,7 @@ struct ActivityTimeline: View {
                     }
                     .frame(height: lanesH + railH - gap / 2)
                 }
-                foot(scale)
+                foot(scale, left: labelW + 8.pt)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -79,23 +84,23 @@ struct ActivityTimeline: View {
         .accessibilityValue(RouteStory.lastMinutes(history, minutes: minutes))
     }
 
-    private func label(_ l: TimelineLane) -> some View {
+    private func label(_ l: TimelineLane, width: CGFloat) -> some View {
         HStack(spacing: 5.pt) {
             Text(l.label).font(.system(size: 10.5.pt)).foregroundStyle(.secondary).lineLimit(1)
             if let icon = l.app.flatMap(AppIcon.image(named:)) {
                 Image(nsImage: icon).resizable().frame(width: 14.pt, height: 14.pt)
             } else if let symbol = l.symbol {
-                Image(systemName: symbol).font(.system(size: 9.5.pt)).foregroundStyle(.tertiary).frame(width: 14.pt)
+                Image(systemName: symbol).font(.system(size: 9.5.pt)).foregroundStyle(Theme.quiet).frame(width: 14.pt)
             }
         }
-        .frame(width: labelW, height: laneH, alignment: .trailing)
+        .frame(width: width, height: laneH, alignment: .trailing)
         .hint(l.label)
     }
 
     /// One row of fixed height: the clock along the lanes, or the moment under the pointer.
-    private func foot(_ scale: TimeScale) -> some View {
+    private func foot(_ scale: TimeScale, left: CGFloat) -> some View {
         GeometryReader { geo in
-            let left = labelW + 8.pt, w = geo.size.width - left
+            let w = geo.size.width - left
             let at = pointer.map { scale.date(min(max($0, 0), w), w) }
             if let when = at ?? mark {
                 Text(Self.describe(at: when, in: history, scale: scale, isEvent: at == nil)).foregroundStyle(.primary)
@@ -107,7 +112,7 @@ struct ActivityTimeline: View {
                     let x = w * CGFloat(1 - ago / minutes)
                     let known = first.map { $0 <= scale.end.addingTimeInterval(-ago * 60) } ?? false
                     Text(ago == 0 ? "now" : "\(Int(ago)) min")
-                        .foregroundStyle(known || ago == 0 ? .secondary : .quaternary)
+                        .foregroundStyle(known || ago == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                         .fixedSize()
                         .frame(width: 0, alignment: ago == 0 ? .trailing : ago == minutes ? .leading : .center)
                         .offset(x: left + x)
@@ -129,9 +134,10 @@ struct ActivityTimeline: View {
         }
         if s.gap { return "\(when)   the Mac was asleep" }
         let callMode = (s.output?.isInCallMode ?? false) ? ", call mode" : ""
-        var parts = ["\(s.output?.name ?? "no output")\(callMode)", "mic \(s.input?.name ?? "none")"]
+        var parts = ["\(s.output?.name ?? "no output")\(callMode)", "mic \(s.mics.isEmpty ? "none" : s.mics.map(\.name).joined(separator: ", "))"]
         if !s.playing.isEmpty { parts.append("\(s.playing.joined(separator: ", ")) playing") }
         if !s.recording.isEmpty { parts.append("\(s.recording.joined(separator: ", ")) recording") }
+        if !s.appsKnown { parts.append("app activity unavailable") }
         return "\(when)   " + parts.joined(separator: " · ")
     }
 
@@ -204,20 +210,20 @@ struct TimelineLane: Identifiable, Equatable {
         }
         var lanes = [
             TimelineLane(id: "out", label: "Output", symbol: "speaker.wave.2.fill", bars: spans { s in
-                s.gap ? nil : s.output.map { ($0.name, $0.isInCallMode ? .red : ActivityTimeline.color(for: $0.name), $0.isInCallMode) }
+                let state: AudioSnapshot.CallState = s.stuck ? .stuck : .call
+                return s.gap ? nil : s.output.map { ($0.name, $0.isInCallMode ? state.color : ActivityTimeline.color(for: $0.name), $0.isInCallMode) }
             }),
-            // A headset mic that's recording is what causes call mode, so it stripes too.
+            // A headset mic that's being recorded from is what causes call mode, so it stripes too.
             TimelineLane(id: "in", label: "Mic", symbol: "mic.fill", bars: spans { s in
-                s.gap ? nil : s.input.map {
-                    let call = $0.transport.isBluetooth && !s.recording.isEmpty
-                    return ($0.name, call ? .red : ActivityTimeline.color(for: $0.name), call)
-                }
+                guard !s.gap, let first = s.mics.first else { return nil }
+                let call = s.recordedFrom.contains { $0.transport.isBluetooth }, name = s.mics.map(\.name).joined(separator: ", ")
+                return (name, call ? AudioSnapshot.CallState.call.color : ActivityTimeline.color(for: first.name), call)
             }),
         ]
         let apps = Array(Set(history.filter { $0.at > scale.start || $0 == history.last }.flatMap { $0.playing + $0.recording })).sorted()
         for app in apps.prefix(most) {
             lanes.append(TimelineLane(id: "app-\(app)", label: app, symbol: "app.badge", app: app, bars: spans { s in
-                if s.recording.contains(app) { return (s.playing.contains(app) ? "in a call" : "recording", .orange, false) }
+                if s.recording.contains(app) { return (s.playing.contains(app) ? "recording and playing" : "recording", .orange, false) }
                 if s.playing.contains(app) { return ("playing", .accentColor, false) }
                 return nil
             }))
@@ -282,7 +288,7 @@ private struct BarView: View {
 
     private var names: [String] {
         let words = bar.name.split(separator: " ")
-        let short = (1...max(1, words.count)).reversed().map { words.prefix($0).joined(separator: " ") }
+        let short = (1...max(1, words.count)).reversed().map { words.prefix($0).joined(separator: " ") }.filter { !$0.hasSuffix(" and") }
         return (bar.striped ? ["\(bar.name), call mode"] : []) + short
     }
 }
@@ -381,7 +387,7 @@ extension LogEntry.Kind {
         switch self {
         case .healed: return .green
         case .warning: return .orange
-        case .quality: return .red
+        case .quality: return Theme.yellow
         case .route: return .accentColor
         case .app: return .purple
         case .device: return .teal

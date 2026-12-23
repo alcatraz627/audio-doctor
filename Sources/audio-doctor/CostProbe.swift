@@ -67,7 +67,7 @@ enum CostProbe {
             show(ScrollView { OverviewTab(model: model, tester: tester).padding(16) }, size: NSSize(width: 660, height: 620))
         case "priority": show(ScrollView { PriorityTab(model: model).padding(16) }, size: NSSize(width: 660, height: 360))
         case "devices": show(ScrollView { DevicesTab(model: model).padding(16) }, size: NSSize(width: 660, height: 360))
-        case "activity": show(ScrollView { ActivityTab(model: model).padding(16) }, size: NSSize(width: 660, height: 620))
+        case "activity": show(ActivityTab(model: model).padding(16), size: NSSize(width: 660, height: 620))
         default: break
         }
         // Opening is not what is measured, so let it settle first.

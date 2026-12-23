@@ -140,6 +140,34 @@ enum Healer {
         return "Automatic: top of your list."
     }
 
+    /// What sets one device apart from the others on its list, in a few words: why it is
+    /// the one in use, or why it was passed over. Nil when its place on the list says it all.
+    static func standing(_ dev: DeviceInfo, devices: [DeviceInfo], current: DeviceInfo?, settings: DoctorSettings,
+                         override: DeviceRef?, activeOutput: DeviceInfo?, healing: Bool) -> String? {
+        let ranked = candidates(dev.direction, devices: devices, settings: settings, activeOutput: activeOutput)
+        if dev.id == current?.id {
+            if override?.matches(dev) == true { return "Pinned" }
+            let ownMic = dev.direction == .input && activeOutput.map { $0.transport.isBluetooth && dev.isSameHardware(as: $0) } == true
+            return ownMic && !ranked.contains { $0.id != dev.id } ? "No other listed mic" : nil
+        }
+        // Skipped for stereo is true only when that is what made another mic win.
+        guard healing, override == nil, settings.avoidCallMode, let current, ranked.first?.id == current.id else { return nil }
+        var plain = settings
+        plain.avoidCallMode = false
+        let first = candidates(dev.direction, devices: devices, settings: plain, activeOutput: activeOutput).first
+        return first?.id == dev.id ? "Skipped for stereo" : nil
+    }
+
+    /// The device a one-press fix would move to: the best on the list, else any other real one
+    /// that is offered. `avoiding` is a headset neither side of which will do.
+    static func alternative(_ d: Direction, devices: [DeviceInfo], settings: DoctorSettings, activeOutput: DeviceInfo?,
+                            avoiding headset: DeviceInfo? = nil, blocked: Set<String> = []) -> DeviceInfo? {
+        let fits = { (dev: DeviceInfo) in !dev.isVirtual && !(headset.map(dev.isSameHardware) ?? false) }
+        return candidates(d, devices: devices, settings: settings, activeOutput: activeOutput, blocked: blocked).first(where: fits)
+            ?? devices.filter { $0.direction == d && $0.canBeDefault && !settings.isHidden($0) && !blocked.contains($0.id) && fits($0) }
+                .min { $0.name < $1.name }
+    }
+
     /// Move one place down or up the candidate list from the device in use.
     static func step(down: Bool, ranked: [DeviceInfo], current: DeviceInfo?) -> StepResult {
         guard !ranked.isEmpty else { return .none }

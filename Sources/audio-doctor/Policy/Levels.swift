@@ -1,8 +1,8 @@
 import Foundation
 
 /// The arithmetic behind the Levels card: turning raw sample loudness into
-/// bar heights, splitting a spectrum into bars, judging the room against your
-/// voice, and wording the one-line summary. Pure functions, so `--self-test`
+/// bar heights, splitting a spectrum into bars, estimating the noise
+/// floor of a mic, and wording the one-line summary. Pure functions, so `--self-test`
 /// can check them without audio hardware.
 enum Levels {
     /// Bars in the "what you hear" spectrum, log-spaced from 50 Hz to 20 kHz.
@@ -37,17 +37,18 @@ enum Levels {
         return othersRecording ? id : nil
     }
 
-    /// Room noise and voice level from the last few seconds of mic loudness.
+    /// The quiet and the loud end of the last few seconds of a mic. What made either is not
+    /// known: the loud end may be a voice, a keyboard or a speaker nearby.
     struct MicStats: Equatable {
-        var roomDB: Float
-        var voiceDB: Float
-        var clearance: Float { voiceDB - roomDB }
+        var floorDB: Float
+        var loudDB: Float
+        var range: Float { loudDB - floorDB }
     }
 
     /// Needs about three seconds of 50 ms blocks before it says anything.
     static func micStats(blockDBs: [Float]) -> MicStats? {
         guard blockDBs.count >= 60 else { return nil }
-        return MicStats(roomDB: percentile(blockDBs, 0.1), voiceDB: percentile(blockDBs, 0.9))
+        return MicStats(floorDB: percentile(blockDBs, 0.1), loudDB: percentile(blockDBs, 0.9))
     }
 
     /// Frequency of the lower edge of each spectrum bar, plus the top edge.
@@ -101,26 +102,19 @@ enum Levels {
         hz < 1_000 ? "\(Int((hz / 10).rounded()) * 10) Hz" : String(format: "%.1f kHz", hz / 1_000)
     }
 
-    /// The one line under the card, saying what you hear and how clear the mic is.
-    static func summary(output: DeviceInfo?, mic: MicStats?, micMetering: Bool, micInUse: Bool = false, outputBlocked: Bool) -> String {
-        var parts: [String] = []
-        if outputBlocked {
-            parts.append("Allow System Audio Recording to see what's playing.")
-        } else if let o = output, o.isInCallMode, o.sampleRate > 0 {
-            parts.append("You hear up to \(khz(o.sampleRate / 2)) kHz, so voices lose their s, f and t.")
-        } else if let o = output, o.sampleRate > 0 {
-            parts.append("Full range: \(khz(o.sampleRate)) kHz \(o.channels >= 2 ? "stereo" : "mono").")
-        }
-        if let mic {
-            parts.append("Your voice is \(Int(mic.clearance.rounded())) dB above the room.")
-        } else if micMetering {
-            parts.append("Measuring your mic")
-        } else if micInUse {
-            parts.append("An app is using the mic. No level from it.")
-        } else {
-            parts.append("The mic meter starts when an app uses the mic.")
-        }
-        return parts.joined(separator: " ")
+    /// What the output's format lets through, beside the spectrum. Nil when the format is not known.
+    static func bandwidth(_ o: DeviceInfo) -> String? {
+        guard o.sampleRate > 0 else { return nil }
+        let top = khz(min(highHz, o.sampleRate / 2))
+        return cutBand(outputRate: o.sampleRate) == nil ? "up to \(top) kHz" : "above \(top) kHz unavailable"
+    }
+
+    /// The one line under the card, about the mic.
+    static func summary(mic: MicStats?, micMetering: Bool, micInUse: Bool = false) -> String {
+        if let mic { return "Mic range \(Int(mic.range.rounded())) dB" }
+        if micMetering { return "Measuring the mic" }
+        if micInUse { return "An app is using the mic. No level from it." }
+        return "The mic meter starts when an app uses the mic."
     }
 
     static func khz(_ hz: Double) -> String {

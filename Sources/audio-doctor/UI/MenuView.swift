@@ -53,10 +53,13 @@ struct MenuView: View {
             if model.readStuck {
                 Banner(symbol: "exclamationmark.triangle", text: DoctorModel.stuckReadAdvice, tint: .orange)
             }
+            // What is wrong and its fix come first: that is what the panel is opened for.
+            let notable = model.findings.filter { $0.severity >= .warn || $0.id.hasPrefix("muted-") || $0.id == "callhold" || $0.id == "lost" || $0.busy }
+            let shown = Array(notable.prefix(2))
+            FindingCard(model: model, findings: shown, compact: true, more: (notable.count - shown.count, openDoctor))
             RouteGraph(snapshot: model.snapshot, settings: model.settings, compact: true)
                 .padding(.vertical, Theme.xs)
                 .card(padding: Theme.s)
-            LevelsCard(levels: levels, output: model.snapshot.current(.output))
 
             VStack(spacing: Theme.m) {
                 RouteRow(model: model, tester: tester, direction: .output)
@@ -72,27 +75,10 @@ struct MenuView: View {
 
             StereoQuestion(model: model, tester: tester)
             TestProblem(tester: tester)
+            ToastLine(model: model, findings: shown)
 
-            let shown = model.findings.filter { $0.severity >= .warn || $0.id.hasPrefix("muted-") || $0.id == "callhold" || $0.id == "lost" || $0.busy }
-            if !shown.isEmpty {
-                VStack(alignment: .leading, spacing: Theme.m) {
-                    ForEach(shown.prefix(2)) { f in
-                        FindingRow(finding: f, compact: true) { model.perform($0) }
-                    }
-                    if shown.count > 2 {
-                        Button("+\(shown.count - 2) more in Doctor") { openDoctor() }
-                            .buttonStyle(.link).font(Theme.small)
-                    }
-                }
-                .card()
-                .transition(.opacity)
-            }
-            if let toast = model.toast {
-                Label(toast, systemImage: "info.circle")
-                    .font(Theme.small).foregroundStyle(.secondary)
-                    .padding(.horizontal, Theme.xs)
-                    .transition(.opacity)
-            }
+            let output = model.snapshot.current(.output)
+            LevelsCard(levels: levels, output: output, call: output.flatMap(model.snapshot.callState))
         }
     }
 
@@ -117,7 +103,7 @@ struct MenuView: View {
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                     .accessibilityLabel("Auto-heal")
                     .disabled(model.observeOnly)
-                Text("Auto-heal").font(.system(size: 9.pt)).foregroundStyle(.tertiary)
+                Text("Auto-heal").font(Theme.small).foregroundStyle(Theme.quiet)
             }
             .hint(model.observeOnly ? "Observe-only: nothing changes this session"
                   : model.settings.enabled ? "Auto-heal on: devices follow your order"
@@ -131,7 +117,7 @@ struct MenuView: View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
             Text(hint.isEmpty ? restingHint(at: tl.date) : hint)
                 .font(.system(size: 11.pt))
-                .foregroundStyle(hint.isEmpty ? .tertiary : .secondary)
+                .foregroundStyle(hint.isEmpty ? Theme.quiet : .primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -188,7 +174,7 @@ struct HealthLine: View {
                 .shadow(color: checking ? .clear : worst.color.opacity(0.7), radius: 3)
                 .animation(Motion.slow, value: worst)
             Text(checking ? "Checking" : Diagnosis.headline(findings))
-                .font(.system(size: 11.pt)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                .font(.system(size: 11.pt)).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
         .hint(checking ? nil : findings.first(where: { $0.severity == worst && worst > .ok })?.title
               ?? (worst == .ok ? "Audio looks healthy" : nil))
@@ -205,18 +191,17 @@ struct RouteRow: View {
 
     var body: some View {
         let current = model.snapshot.current(direction)
-        let inUse = current.map(isInUse) ?? false
-        let callMode = current.map { $0.isInCallMode || ($0.direction == .input && $0.transport.isBluetooth && inUse) } ?? false
+        let call = current.flatMap(model.snapshot.callState)
         HStack(alignment: .center, spacing: 7.pt) {
             DeviceTile(symbol: current?.symbol ?? (direction == .output ? (model.hasRead ? "speaker.slash" : "speaker")
                                                    : (model.hasRead ? "mic.slash" : "mic")),
-                       inUse: current != nil, callMode: callMode, here: current != nil, side: 22.pt)
+                       inUse: current != nil, call: call, here: current != nil, side: 22.pt)
                 .animation(Motion.slow, value: current?.id)
             VStack(alignment: .leading, spacing: 2.pt) {
                 HStack(spacing: 6.pt) {
                     Text(direction == .output ? "OUTPUT" : "INPUT")
-                        .font(.system(size: 9.pt, weight: .semibold)).foregroundStyle(.tertiary).fixedSize()
-                    if let current { FormatBadge(device: current, inUse: inUse) }
+                        .sectionLabel().fixedSize()
+                    if let current { FormatBadge(device: current, call: call) }
                 }
                 Button {
                     DevicePopup.show(model: model, direction: direction)
@@ -245,11 +230,12 @@ struct RouteRow: View {
                 .hint(model.observeOnly ? "Observe-only: picking is off"
                       : "Choose \(direction == .output ? "an output" : "an input") device")
                 if let why = model.explanations[direction], !model.observeOnly {
-                    Text(why).font(.system(size: 10.pt)).foregroundStyle(.secondary).lineLimit(2)
+                    Text(why).font(Theme.small).foregroundStyle(.secondary).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 4.pt)
+            // All the width there is: a width fitted to the words can round down and cut them.
+            .frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 0) {
                 IconButton(symbol: "chevron.up", label: "Previous \(direction.rawValue) device",
                            help: model.observeOnly ? Self.observeHint : model.stepTarget(direction, down: false), size: 9.pt) {
@@ -267,13 +253,6 @@ struct RouteRow: View {
     }
 
     private static let observeHint = "Observe-only: nothing changes this session"
-
-    private func isInUse(_ d: DeviceInfo) -> Bool {
-        model.snapshot.clients.contains { c in
-            !c.isSelf && (d.direction == .input ? c.isRecording && c.inputDeviceIDs.contains(d.objectID)
-                : c.isPlaying && c.outputDeviceIDs.contains(d.objectID))
-        }
-    }
 
     @ViewBuilder private func testButton(_ current: DeviceInfo?) -> some View {
         if direction == .output {
@@ -322,8 +301,8 @@ struct StereoQuestion: View {
                 VStack(alignment: .leading, spacing: Theme.s) {
                     Text("Lower note only on the left, higher note only on the right?").font(Theme.title(12))
                     HStack(spacing: 6.pt) {
-                        Button("Yes, sounded right") { tester.answerStereo(heardCorrectly: true) }.controlSize(.small)
-                        Button("No") { tester.answerStereo(heardCorrectly: false) }.controlSize(.small)
+                        ChipButton(title: "Yes, sounded right", symbol: "checkmark", tint: .primary) { tester.answerStereo(heardCorrectly: true) }
+                        ChipButton(title: "No", symbol: "xmark", tint: .primary) { tester.answerStereo(heardCorrectly: false) }
                     }
                 }
             }
@@ -388,7 +367,7 @@ struct OutputVolume: View {
             EmptyView()
         } else if !model.outputVolumeSettable {
             Label("Volume is set on the device itself", systemImage: "speaker.wave.2")
-                .font(.system(size: 10.pt)).foregroundStyle(.tertiary)
+                .font(Theme.small).foregroundStyle(Theme.quiet)
         } else if let v = model.outputVolume {
             VolumeSlider(value: v, muted: model.outputMuted, enabled: !model.observeOnly) { model.setOutputVolume($0) }
         }
@@ -451,8 +430,8 @@ struct VolumeSlider: View {
                 .controlSize(.mini).disabled(!enabled)
                 .opacity(muted ? 0.45 : 1)
             Text(muted ? "Muted" : "\(Int((value * 100).rounded()))%")
-                .font(.system(size: 10.pt, weight: hover ? .semibold : .regular).monospacedDigit())
-                .foregroundStyle(muted ? Color.orange : hover ? Color.primary : Color.secondary)
+                .font(.system(size: 10.5.pt, weight: hover ? .semibold : .regular).monospacedDigit())
+                .foregroundStyle(muted ? Theme.amber : hover ? Color.primary : Color.secondary)
                 .frame(width: 38.pt, alignment: .trailing)
         }
         .contentShape(Rectangle())
