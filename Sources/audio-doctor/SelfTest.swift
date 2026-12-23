@@ -90,6 +90,17 @@ enum SelfTest {
         check(LevelsCard.Spot.moment(first).words(r, cut: nil).hasSuffix("· the room"), "a moment as quiet as the room is the room")
     }
 
+    /// A widget stays on the desktop as it was drawn while devices come and go.
+    @MainActor private static func aWidgetButtonDoesWhatItSays() {
+        func state(next: String?) -> SoundState {
+            SoundState(word: "Sound is well", level: 0, healing: true, output: .init(name: "Big Bose", symbol: "headphones", why: "", next: next))
+        }
+        let drawn = state(next: "USB headset"), now = state(next: "MacBook Pro Speakers")
+        check(!now.offers(as: drawn, \.output) && now.offers(as: now, \.output), "a button moves sound only to the device it names")
+        check(!now.offers(as: nil, \.output) && !state(next: nil).offers(as: state(next: nil), \.output), "with no device named, nothing moves")
+        check(now.headline != drawn.headline, "another next device draws the widget again")
+    }
+
     static func run() -> Bool {
         let s = DoctorSettings.defaults
         let now = Date()
@@ -394,6 +405,7 @@ enum SelfTest {
             slowSoundNeverHoldsTheApp()
             closingThePanelEndsTheMeters()
             aQuietRoomIsComparedAsMeasured()
+            aWidgetButtonDoesWhatItSays()
         }
 
         // Text size: a measurement written as a bare number would not follow it. Read

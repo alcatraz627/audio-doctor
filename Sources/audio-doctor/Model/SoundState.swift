@@ -21,5 +21,14 @@ struct SoundState: Codable, Equatable {
     var volume: Double?
 
     /// A change of any of these is worth a redraw. The volume is not.
-    var headline: String { [word, healing ? "on" : "off", output?.name ?? "", input?.name ?? ""].joined(separator: "|") }
+    var headline: String {
+        [word, healing ? "on" : "off", output?.name ?? "", output?.next ?? "", input?.name ?? "", input?.next ?? ""].joined(separator: "|")
+    }
+
+    /// Whether a button drawn from `drawn` still names the device it would move to.
+    /// A widget can stay on the desktop for a while after its device has gone.
+    func offers(as drawn: SoundState?, _ side: KeyPath<SoundState, Side?>) -> Bool {
+        guard let next = self[keyPath: side]?.next else { return false }
+        return drawn?[keyPath: side]?.next == next
+    }
 }
