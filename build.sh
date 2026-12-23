@@ -3,7 +3,7 @@
 #
 # SPM emits a bare executable; a menu-bar app needs a real .app bundle so the
 # Info.plist (LSUIElement, Bluetooth usage string) is honoured. This wraps the
-# binary into one and ad-hoc signs it.
+# binary into one and signs it (Vendor/ClaudeMacWidget/sign.sh says how).
 #
 # Usage:
 #   ./build.sh              release build -> ./Audio Doctor.app
@@ -18,6 +18,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./sdk.sh   # an SDK the command line tools can build SwiftUI with
+source Vendor/ClaudeMacWidget/sign.sh   # app_sign, so macOS keeps the permissions it was given
 
 # Vendor/ClaudeMacKit is a copy of the kit. When the kit sits beside this repo,
 # say so if the copy has drifted. A warning only: a fresh clone has no kit.
@@ -64,7 +65,7 @@ case "$mode" in
             Resources/Info.plist > "${DEV_DIR}/Contents/Info.plist"
         bundle_icon ".build/debug/${EXEC}" "${DEV_DIR}"
         cp -f CHANGELOG.md "${DEV_DIR}/Contents/Resources/CHANGELOG.md"
-        codesign --force --sign - "${DEV_DIR}" >/dev/null 2>&1 || true
+        app_sign "${DEV_DIR}"
         pkill -x "${DEV_EXEC}" 2>/dev/null || true
         sleep 0.3
         open -n "${DEV_DIR}" --args --auto-quit "${AUDIODOC_DEV_AUTOQUIT:-600}" "$@"
@@ -80,7 +81,7 @@ cp -f Resources/Info.plist "${APP}/Contents/Info.plist"
 mkdir -p "${APP}/Contents/Resources"
 cp -f CHANGELOG.md "${APP}/Contents/Resources/CHANGELOG.md"
 bundle_icon ".build/release/${EXEC}" "${APP}"
-codesign --force --sign - "${APP}" >/dev/null 2>&1 || true
+app_sign "${APP}"
 echo "[build] OK -> ${APP}"
 
 if [[ "$mode" == "--install" ]]; then
@@ -91,7 +92,7 @@ if [[ "$mode" == "--install" ]]; then
     # The widget goes into the installed copy only: two bundles with the same
     # widget would both register it. The app runs without it if it fails.
     Widget/build-widget.sh "${INSTALL_DIR}" || echo "[build] WARN: widget not built; app installed without it"
-    codesign --force --sign - "${INSTALL_DIR}" >/dev/null 2>&1 || true
+    app_sign "${INSTALL_DIR}"
     open "${INSTALL_DIR}"
     echo "[build] installed and launched: ${INSTALL_DIR}"
 elif [[ "$mode" == "--run" ]]; then
