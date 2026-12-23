@@ -90,6 +90,13 @@
    "find": "return drawn?[keyPath: side]?.next == next",
    "replace": "return !next.isEmpty",
    "suite": "self-test"
+  },
+  {
+   "name": "the panel never outgrows its screen",
+   "file": "Sources/audio-doctor/UI/MenuView.swift",
+   "find": ".frame(maxHeight: room)",
+   "replace": "",
+   "suite": "self-test"
   }
  ]
 }

@@ -115,6 +115,8 @@ enum Capture {
             ({ tester.poseForCapture(); model.poseForCapture(.music) }, scene("music")),
             ({ model.poseForCapture(.empty) }, scene("empty")),
             ({ model.poseForCapture(.call) }, scene("call") + [
+                // A screen with less room than the panel would like.
+                ("call-menu-short", AnyView(MenuView(model: model, tester: tester, levels: sound, room: 420, openDoctor: {}).padding(1)), nil),
                 ("lit-route-app", tab(OverviewTab(model: model, tester: tester, pointed: chrome)), 620),
                 ("lit-route-device", tab(OverviewTab(model: model, tester: tester, pointed: "spk-\(bose.id)")), 620),
                 ("lit-meter", levels(.left), nil), ("lit-band", levels(.band(14)), nil), ("lit-band-lost", levels(.band(33)), nil),

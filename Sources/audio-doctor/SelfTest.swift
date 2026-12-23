@@ -1,5 +1,6 @@
 import ClaudeMacKit
 import Foundation
+import SwiftUI
 
 /// `audio-doctor --self-test`: checks the routing rules against invented
 /// devices. Stands in for XCTest, which needs full Xcode.
@@ -112,6 +113,24 @@ enum SelfTest {
         check(!Handoff.claim(["--open-settings"], in: folder, id: id), "a second copy does not go on")
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         check(heard == ["show", "settings"], "a second launch for Settings opens Settings, in the running copy alone: \(heard)")
+    }
+
+    /// The panel at the largest text size, in a call, on a screen too short for it.
+    @MainActor private static func thePanelFitsTheScreen() {
+        TextSize.factor = 1.4
+        defer { TextSize.factor = 1 }
+        let model = DoctorModel(observeOnly: true)
+        model.poseForCapture(.call)
+        func height(_ room: CGFloat?) -> CGFloat {
+            let host = NSHostingController(rootView: MenuView(model: model, tester: AudioTester(live: false), levels: LevelMonitor(model: model, fixed: .sample),
+                                                              room: room, openDoctor: {}))
+            host.sizingOptions = [.preferredContentSize]
+            host.view.layoutSubtreeIfNeeded()
+            return host.preferredContentSize.height
+        }
+        let whole = height(nil)
+        check(whole > 680 && height(680) == 680, "the panel is never taller than its screen: \(whole), \(height(680))")
+        check(height(3_000) == whole, "with room to spare the panel is as tall as what is in it")
     }
 
     static func rehearsalLeavesNothingBehind() {
@@ -442,6 +461,7 @@ enum SelfTest {
             aQuietRoomIsComparedAsMeasured()
             aWidgetButtonDoesWhatItSays()
             aSecondLaunchIsHeardOnce()
+            thePanelFitsTheScreen()
         }
         rehearsalLeavesNothingBehind()
 
