@@ -22,7 +22,7 @@ macOS switches to whatever connected last. Open an earbud case and your headphon
 
 - **Keeps your order.** You rank output and input devices. The first one connected wins, and when it comes back it wins again.
 - **Undoes macOS hijacks** when a device connects and grabs the audio, and **keeps your own picks** from Control Center or the menu until that device disconnects.
-- **Keeps Bluetooth headsets in stereo** by using a different mic, and, when it's clearly safe, reconnects a headset stuck in call mode.
+- **Keeps Bluetooth headsets in stereo** by using another mic from your list when one is connected, and, when it's clearly safe, reconnects a headset stuck in call mode.
 - **Never fights forever.** If something keeps switching a device back, it pauses and tells you what.
 - **Explains itself.** Every device shows why it's the one in use ("Automatic. Big Bose isn't connected."). A live routing graph shows which apps play to or record from which device, and an activity timeline shows the last ten minutes.
 - **Tests your setup** with a left/right note check and a mic level and echo test.
@@ -52,6 +52,7 @@ Then set your order under **Doctor → Priority**. The first Bluetooth reconnect
 ./build.sh --dev --observe              # a separate copy that never changes devices
 ./build.sh --dev-stop
 .build/debug/audio-doctor --dump        # print devices, formats and which apps use audio
+.build/debug/audio-doctor --help        # every flag
 ```
 
 ## Docs

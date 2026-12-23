@@ -2,6 +2,32 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
+## Unreleased
+
+### Added
+- Devices shows each device's place on your list, why the one in use is in use, and how much its format carries. A device that isn't on your list has Add to Priority.
+- `--help` lists the flags. A mistyped flag prints them too, where it used to start the app.
+
+### Changed
+- The panel opens with what is wrong and its fix, then the route, your devices and volume, then the levels.
+- A call on a headset's own mic is amber on every screen. Red is for a headset that is stuck.
+- The fix for call mode names the mic it switches to. With no other mic to use, it opens Sound Settings.
+- With nothing connected there is one finding and one button. A device that is there but not picked is one press away.
+- Activity: press a kind of event to see only that kind, on the timeline too. Copy shown, or Copy all. The timeline stays in place while the events scroll.
+- Priority: every row has a grip, its arrows and a menu for the rest. Remove is in the menu.
+- "Keep headsets in stereo" is now "Prefer another mic for stereo", which is what it does.
+- The hover card has the mic under the mic and the output under the output, and says the cause where it repeated the headline.
+- Small labels are larger and darker, down to the smallest text size.
+- Reset says what it resets.
+
+### Fixed
+- Hiding one side of a device such as BlackHole hid the other side too.
+- Activity named the Mac's own mic when an app was recording from another one, and called any app that played and recorded a call.
+- When macOS would not list the apps using sound, the app could say idle and Healthy. It says App activity unavailable.
+- The levels said Live when the output could not be read. They say so, with Retry.
+- The mic line said how far your voice was above the room, which it could not know. It gives the mic's range and an estimated noise floor.
+- A headset mic in use could be called "skipped for stereo".
+
 ## 0.4.1 (2026-12-23)
 
 ### Changed

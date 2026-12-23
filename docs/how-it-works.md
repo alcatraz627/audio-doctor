@@ -28,7 +28,7 @@ Audio Doctor has one job: keep your Mac's sound on the devices you prefer, and t
           corrected 4 times in 20 s?     → pause, report the fight, back off longer each time
 ```
 
-Output is decided before input because the input choice depends on it. While a Bluetooth headset is the output, its own mic moves to the end of the input list. Opening a headset mic drops it into the hands-free profile ("call mode"): mono, 16 kHz, in both directions.
+Output is decided before input because the input choice depends on it. While a Bluetooth headset is the output, its own mic moves to the end of the input list. It is still used when no other mic on the list is connected, or when you pin it. Opening a headset mic drops it into the hands-free profile ("call mode"): mono, 16 kHz, in both directions.
 
 ## Things it will never do
 
@@ -39,6 +39,15 @@ Output is decided before input because the input choice depends on it. While a B
 - **Reconnect a headset unless a Mac app caused the call mode.** Call mode with no Mac recorder may be a phone call on the same headset.
 - **Keep fighting.** After repeated corrections it pauses and tells you what kept switching the device back.
 - **Disconnect a device it can't identify for certain.** Bluetooth devices are matched by hardware address; a name alone counts only when exactly one paired device has it.
+
+## What the colours mean
+
+| Colour | Call mode |
+|---|---|
+| Amber | An app is recording from the headset's mic. It ends with the call. |
+| Red | The headset is stuck: it is in call mode and nothing here records. |
+
+When macOS won't say which apps use sound, a headset in call mode stays amber and the app says "App activity unavailable".
 
 ## Fixing a stuck call mode
 
@@ -56,11 +65,11 @@ After reconnecting it checks the result. If the headset comes back still in call
 | Surface | Use it to |
 |---|---|
 | Hover over the menu-bar icon | See the route, the devices in use, who's using audio, and the last few minutes in one sentence |
-| Click the icon | Switch devices, step up or down your list, change volume, run a quick test, act on a problem |
+| Click the icon | Act on a problem, see the route, switch devices, step up or down your list, change volume, run a quick test, watch the levels |
 | Doctor window, Overview | Health, why each device is the one in use, the full routing graph, sound tests |
 | Priority | Order your output and input lists |
-| Devices | Hide or show devices |
-| Activity | A scrubbable 10-minute timeline and filterable events; copy a full diagnosis |
+| Devices | See each device's place on your list, why it is in use and how much its format carries. Hide or show it, one side at a time |
+| Activity | A scrubbable 10-minute timeline over its events. Press a kind to see only that one; copy what is shown, all of it, or a full diagnosis |
 | Settings | Behaviour switches and shortcuts to macOS audio settings |
 
 The full log is also written to `~/Library/Logs/Audio Doctor/activity.log`.

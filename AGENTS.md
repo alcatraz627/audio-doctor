@@ -30,6 +30,7 @@ python3 ~/.claude/scripts/suites/suites.py changed   # core, and what your files
 "Audio Doctor.app/Contents/MacOS/audio-doctor" --observe --capture <dir>   # every screen to pictures; add -textSize large
 "<dev copy>/Contents/MacOS/audio-doctor-dev" --observe --probe-cost panel 30   # what one state costs; states in CostProbe.swift
 .build/debug/audio-doctor --dump    # devices, formats, and which apps use audio
+.build/debug/audio-doctor --help    # every flag; a new one goes in Flags.swift or the app won't start with it
 ```
 
 ## Before calling a change done
@@ -75,6 +76,8 @@ Bump `VERSION` (`build.sh` stamps it into the app), add the
 - Never fight forever: when something keeps switching a device back, pause and
   say what.
 - Every device shows why it is the one in use.
+- Amber is a headset in a call, red one that is stuck: `AudioSnapshot.callState` decides, for every screen.
+- What could not be read is called unavailable, never idle, silent or healthy.
 - Every measurement in `UI/` is written `12.pt`, so the text size reaches it. The
   self-test fails on a bare one.
 - The flair stays: the rings of sound behind the app's name, which reach as far as the volume is
