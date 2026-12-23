@@ -26,6 +26,7 @@ here moves the owner's audio somewhere they did not ask for.
 ./build.sh --test          # the policy self-test (no XCTest: it needs full Xcode)
 ./build.sh --dev --observe # a separate copy that explains but never changes devices
 ./build.sh --dev-stop      # stop that copy
+python3 ~/.claude/scripts/suites/suites.py changed   # core, and what your files call for; `breaks` tests the tests (tests/suites.json)
 "Audio Doctor.app/Contents/MacOS/audio-doctor" --observe --capture <dir>   # every screen to pictures; add -textSize large
 "<dev copy>/Contents/MacOS/audio-doctor-dev" --observe --probe-cost panel 30   # what one state costs; states in CostProbe.swift
 .build/debug/audio-doctor --dump    # devices, formats, and which apps use audio

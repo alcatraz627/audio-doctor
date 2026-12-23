@@ -1,0 +1,81 @@
+{
+ "suites": [
+  {
+   "name": "self-test",
+   "run": "./build.sh --test",
+   "set": "core",
+   "count": "(\\d+) (?:checks )?passed",
+   "alone": true,
+   "proves": "which device is chosen and why, call mode, the pause when something fights back, the meters' rules, settings"
+  },
+  {
+   "name": "window",
+   "run": "source ./sdk.sh && swift build -q && .build/debug/audio-doctor --rehearse \"$(mktemp -d)\" \"key cmd f; type size; wait 1; shot found\" | rg 'at look, search \"size\", on size'",
+   "set": "looks",
+   "when": [
+    "Sources/audio-doctor/UI/*",
+    "Vendor/ClaudeMacKit/*"
+   ],
+   "alone": true,
+   "proves": "the window takes keys and its search finds a setting on another page, out of sight. Whether it looks right needs eyes"
+  },
+  {
+   "name": "installed",
+   "run": "test \"$(plutil -extract CFBundleShortVersionString raw ~/Applications/Audio\\ Doctor.app/Contents/Info.plist)\" = \"$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)\" && codesign --verify --deep ~/Applications/Audio\\ Doctor.app",
+   "set": "full",
+   "proves": "the installed copy is this version and its signature holds, which is what keeps its permissions"
+  },
+  {
+   "name": "hands",
+   "run": "s4s run --for 5m --needs screen,apps --why \"Audio Doctor with the real pointer\" -- swift ~/Code/Claude/claude-mac-kit/tools/live-check.swift \"Audio Doctor\" \"$(mktemp -d)\"",
+   "set": "full",
+   "alone": true,
+   "timeout": 7200,
+   "proves": "the installed app opens, closes and reopens its panel by the real icon"
+  }
+ ],
+ "breaks": [
+  {
+   "name": "a headset's own mic is used only when there is no other",
+   "file": "Sources/audio-doctor/Policy/Healer.swift",
+   "find": "return others + headsetMics",
+   "replace": "return headsetMics + others",
+   "suite": "self-test"
+  },
+  {
+   "name": "a new headset is given time to settle",
+   "file": "Sources/audio-doctor/Policy/Healer.swift",
+   "find": "settleDelay: TimeInterval = 1.5",
+   "replace": "settleDelay: TimeInterval = 0",
+   "suite": "self-test"
+  },
+  {
+   "name": "macOS jumping to a new device is not taken for the owner's pick",
+   "file": "Sources/audio-doctor/Policy/Healer.swift",
+   "find": "now.timeIntervalSince(seen) < 15 { return .automatic }",
+   "replace": "now.timeIntervalSince(seen) < 0 { return .automatic }",
+   "suite": "self-test"
+  },
+  {
+   "name": "the owner's pick wins over the list",
+   "file": "Sources/audio-doctor/Policy/Healer.swift",
+   "find": "why = \"manual pick\"",
+   "replace": "why = \"manual pick\"; if let first = ranked.first { return .switchTo(first, \"list\") }",
+   "suite": "self-test"
+  },
+  {
+   "name": "the app stops fighting whatever keeps switching back",
+   "file": "Sources/audio-doctor/Policy/Healer.swift",
+   "find": "static let limit = 4",
+   "replace": "static let limit = 400",
+   "suite": "self-test"
+  },
+  {
+   "name": "the mic is never opened unless another app is already using it",
+   "file": "Sources/audio-doctor/Policy/Levels.swift",
+   "find": "return othersRecording ? id : nil",
+   "replace": "return id",
+   "suite": "self-test"
+  }
+ ]
+}
