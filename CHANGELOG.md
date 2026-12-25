@@ -2,6 +2,13 @@
 
 Newest first. The version is `CFBundleShortVersionString` in `Resources/Info.plist`.
 
+## 0.5.2 (2026-12-25)
+
+### Changed
+- A desktop widget says whose it is: the app's icon in its top right corner, the app's colour behind it, and its
+  name in the last line.
+- A long first line on the widget takes two lines before it is cut.
+
 ## 0.5.1 (2026-12-24)
 
 ### Fixed

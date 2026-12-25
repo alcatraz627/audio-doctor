@@ -65,6 +65,16 @@ struct SoundProvider: TimelineProvider {
     }
 }
 
+extension WidgetBrand {
+    /// Rings of sound leaving the icon, as in Settings.
+    static let app = WidgetBrand(name: "Audio Doctor", tint: Color(red: 0.13, green: 0.62, blue: 0.80)) { c, size in
+        for (i, r) in [20.0, 34, 50, 68, 88].enumerated() {
+            let ring = Path(ellipseIn: CGRect(x: size.width - 23 - r, y: 23 - r, width: 2 * r, height: 2 * r))
+            c.stroke(ring, with: .color(.teal.opacity(0.9 - 0.14 * Double(i))), lineWidth: 1.6)
+        }
+    }
+}
+
 struct SoundView: View {
     let family: WidgetFamily
     let entry: SoundEntry
@@ -84,7 +94,7 @@ struct SoundView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .containerBackground(.fill.tertiary, for: .widget)
+        .widget(of: .app)
     }
 
     private func small(_ s: SoundState) -> some View {

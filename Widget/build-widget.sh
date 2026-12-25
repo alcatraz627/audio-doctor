@@ -13,6 +13,7 @@ W_ID=dev.audio-doctor.menubar.widget
 W_NAME="Audio Doctor"
 W_VERSION="$(cat "${ROOT}/VERSION")"
 W_WORK="${ROOT}/.build"
+W_ICON="${ROOT}/.build/AppIcon.icns"
 W_READS=("/Library/Application Support/Audio Doctor/widget/" "/Library/Application Support/sys-monitor/shared/")
 W_INTENTS=("NextOutput|Next output" "NextMic|Next microphone" "PauseHealing|Pause healing" "ResumeHealing|Resume healing")
 W_SOURCES=(
